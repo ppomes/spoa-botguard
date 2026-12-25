@@ -7,7 +7,7 @@ decides.
 
 Scope: stage 1 of the requirements specification (`SPECIFICATION.md`):
 fingerprint, counters, score, plus the
-**verification** of the token from step 2. This is a measurement prototype, not
+**verification** of the token from stage 2. This is a measurement prototype, not
 a production-ready component.
 
 ## Building and testing
@@ -256,7 +256,7 @@ address that has already succeeded at an action with this fingerprint within
 the window. What remains:
 
 - the **new user without a token** is scored like the attacker on their first
-  request during an attack. Setting them apart is the job of the token (step 4,
+  request during an attack. Setting them apart is the job of the token (stage 4,
   issuing); as long as it is not issued, blocking on this signal alone would
   hit these users;
 - an attacker can "launder" an address with a successful login on an account
