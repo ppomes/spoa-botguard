@@ -1,0 +1,12 @@
+# Agent image for the bench: builds the normal binary and the instrumented
+# binary (ASan/UBSan), and runs the unit tests at build time.
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc libc6-dev libssl-dev make \
+ && rm -rf /var/lib/apt/lists/*
+COPY Makefile /src/Makefile
+COPY src /src/src
+COPY tests /src/tests
+RUN cd /src && make CC=gcc botguard botguard-asan && make CC=gcc test \
+ && install -D -t /opt/botguard botguard botguard-asan
+CMD ["sleep", "infinity"]

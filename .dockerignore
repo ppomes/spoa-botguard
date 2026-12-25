@@ -1,0 +1,6 @@
+bench/out
+bench/certs
+botguard
+botguard-asan
+tests/test_unit
+tests/fuzz_frames

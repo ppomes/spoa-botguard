@@ -1,0 +1,462 @@
+/*
+ * spoa-botguard - SPOP protocol: decoding of a HAProxy frame, agent reply.
+ *
+ * The handling of HELLO / NOTIFY / DISCONNECT frames and the building of
+ * AGENT-HELLO / ACK / AGENT-DISCONNECT frames are adapted from HAProxy's
+ * example agent (spoa.c, https://github.com/haproxy/spoa-example, commit 0515f73):
+ *   Copyright 2016 HAProxy Technologies, Christopher Faulet <cfaulet@haproxy.com>
+ *   GPL v2 or later.
+ * Differences: no libevent and no threads, no asynchronous mode and no
+ * fragmentation, lengths checked before every read, key names compared on
+ * their exact length.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version
+ * 2 of the License, or (at your option) any later version.
+ */
+#include <arpa/inet.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "bg.h"
+#include "spop/spop_functions.h"
+
+#define SPOP_VERSION "2.0"
+
+struct bg_proto_stats bg_proto_stats;
+int bg_debug;
+
+void bg_conn_state_init(struct bg_conn_state *st)
+{
+	st->hello_done = false;
+	st->max_frame_size = BG_MAX_FRAME;
+}
+
+static bool name_is(const char *str, uint64_t sz, const char *lit)
+{
+	return sz == strlen(lit) && memcmp(str, lit, sz) == 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Building the replies                                               */
+/* ------------------------------------------------------------------ */
+struct wbuf {
+	char *p, *end;
+	bool  err;
+};
+
+static void w_byte(struct wbuf *w, unsigned char b)
+{
+	if (w->p >= w->end)
+		w->err = true;
+	else
+		*w->p++ = (char)b;
+}
+
+static void w_varint(struct wbuf *w, uint64_t v)
+{
+	if (encode_varint(v, &w->p, w->end) == -1)
+		w->err = true;
+}
+
+static void w_buf(struct wbuf *w, const char *s, size_t len)
+{
+	if (spoe_encode_buffer(s, len, &w->p, w->end) == -1)
+		w->err = true;
+}
+
+static void w_header(struct wbuf *w, unsigned char type, uint64_t stream_id, uint64_t frame_id)
+{
+	uint32_t flags = htonl(SPOE_FRM_FL_FIN);
+
+	w_byte(w, type);
+	if (w->end - w->p < 4) {
+		w->err = true;
+		return;
+	}
+	memcpy(w->p, &flags, 4);
+	w->p += 4;
+	w_varint(w, stream_id);
+	w_varint(w, frame_id);
+}
+
+/* SET-VAR action, transaction scope: with "option var-prefix bg", variable
+ * <name> is visible in HAProxy as txn.bg.<name>. */
+static void w_setvar(struct wbuf *w, const char *name)
+{
+	w_byte(w, SPOE_ACT_T_SET_VAR);
+	w_byte(w, 3); /* number of arguments: scope, name, value */
+	w_byte(w, SPOE_SCOPE_TXN);
+	w_buf(w, name, strlen(name));
+}
+
+static void w_setvar_str(struct wbuf *w, const char *name, const char *val)
+{
+	w_setvar(w, name);
+	w_byte(w, SPOE_DATA_T_STR);
+	w_buf(w, val, strlen(val));
+}
+
+static void w_setvar_u32(struct wbuf *w, const char *name, uint32_t val)
+{
+	w_setvar(w, name);
+	w_byte(w, SPOE_DATA_T_UINT32);
+	w_varint(w, val);
+}
+
+static void w_setvar_bool(struct wbuf *w, const char *name, bool val)
+{
+	w_setvar(w, name);
+	w_byte(w, SPOE_DATA_T_BOOL | (val ? SPOE_DATA_FL_TRUE : SPOE_DATA_FL_FALSE));
+}
+
+/* Writes the length prefix and returns the total size; -1 on overflow. */
+static int w_finish(struct wbuf *w, char *out, size_t *outlen)
+{
+	uint32_t n;
+
+	if (w->err)
+		return -1;
+	n = htonl((uint32_t)(w->p - (out + 4)));
+	memcpy(out, &n, 4);
+	*outlen = (size_t)(w->p - out);
+	return 0;
+}
+
+static int reply_disconnect(char *out, size_t outcap, size_t *outlen, unsigned status, const char *msg)
+{
+	struct wbuf w = { out + 4, out + outcap, false };
+
+	w_header(&w, SPOE_FRM_T_AGENT_DISCON, 0, 0);
+	w_buf(&w, "status-code", 11);
+	w_byte(&w, SPOE_DATA_T_UINT32);
+	w_varint(&w, status);
+	w_buf(&w, "message", 7);
+	w_byte(&w, SPOE_DATA_T_STR);
+	w_buf(&w, msg, strlen(msg));
+	if (w_finish(&w, out, outlen) != 0)
+		return -1;
+	return 1; /* send then close */
+}
+
+/* ------------------------------------------------------------------ */
+/* Converting the received arguments                                  */
+/* ------------------------------------------------------------------ */
+static bool arg_str(enum spoe_data_type type, const union spoe_data *d, struct bg_str *out)
+{
+	if (type != SPOE_DATA_T_STR && type != SPOE_DATA_T_BIN)
+		return false;
+	out->p = d->chk.ptr;
+	out->len = d->chk.len;
+	return true;
+}
+
+static bool arg_int(enum spoe_data_type type, const union spoe_data *d, int64_t *out)
+{
+	switch (type) {
+	case SPOE_DATA_T_INT32:  *out = d->int32; return true;
+	case SPOE_DATA_T_UINT32: *out = d->uint32; return true;
+	case SPOE_DATA_T_INT64:  *out = d->int64; return true;
+	case SPOE_DATA_T_UINT64: *out = d->uint64 > INT64_MAX ? INT64_MAX : (int64_t)d->uint64; return true;
+	case SPOE_DATA_T_STR: {
+		int64_t v = 0;
+
+		if (d->chk.len == 0 || d->chk.len > 9)
+			return false;
+		for (size_t i = 0; i < d->chk.len; i++) {
+			if (d->chk.ptr[i] < '0' || d->chk.ptr[i] > '9')
+				return false;
+			v = v * 10 + (d->chk.ptr[i] - '0');
+		}
+		*out = v;
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+static void arg_addr(enum spoe_data_type type, const union spoe_data *d, uint8_t src[16], unsigned *src_len)
+{
+	if (type == SPOE_DATA_T_IPV4) {
+		memcpy(src, &d->ipv4, 4);
+		*src_len = 4;
+	} else if (type == SPOE_DATA_T_IPV6) {
+		memcpy(src, &d->ipv6, 16);
+		*src_len = 16;
+	}
+}
+
+static void fill_request(struct bg_request *req, const char *name, uint64_t nlen,
+                         enum spoe_data_type type, const union spoe_data *d)
+{
+	static const struct { const char *name; size_t off; } strs[] = {
+		{ "tls_ciphers", offsetof(struct bg_request, ciphers) },
+		{ "tls_exts",    offsetof(struct bg_request, exts) },
+		{ "tls_groups",  offsetof(struct bg_request, groups) },
+		{ "tls_ecfmt",   offsetof(struct bg_request, ecfmt) },
+		{ "tls_proto",   offsetof(struct bg_request, tls_proto) },
+		{ "alpn",        offsetof(struct bg_request, alpn) },
+		{ "http_ver",    offsetof(struct bg_request, http_ver) },
+		{ "ua",          offsetof(struct bg_request, ua) },
+		{ "hdr_names",   offsetof(struct bg_request, hdr_names) },
+		{ "method",      offsetof(struct bg_request, method) },
+		{ "path",        offsetof(struct bg_request, path) },
+		{ "key_a",       offsetof(struct bg_request, key_a) },
+		{ "key_b",       offsetof(struct bg_request, key_b) },
+		{ "token",       offsetof(struct bg_request, token) },
+	};
+
+	if (name_is(name, nlen, "src")) {
+		arg_addr(type, d, req->src, &req->src_len);
+		return;
+	}
+	/* only provided if the HAProxy configuration (>= 3.2) sends them */
+	if (name_is(name, nlen, "tls_sigalgs")) {
+		req->has_sigalgs = arg_str(type, d, &req->sigalgs);
+		return;
+	}
+	if (name_is(name, nlen, "tls_versions")) {
+		req->has_versions = arg_str(type, d, &req->versions);
+		return;
+	}
+	if (name_is(name, nlen, "tls_ver")) {
+		req->has_tls_ver = arg_int(type, d, &req->tls_ver);
+		return;
+	}
+	for (size_t i = 0; i < sizeof(strs) / sizeof(strs[0]); i++) {
+		if (name_is(name, nlen, strs[i].name)) {
+			arg_str(type, d, (struct bg_str *)((char *)req + strs[i].off));
+			return;
+		}
+	}
+	/* unknown argument: ignored */
+}
+
+static void fill_report(struct bg_report *rep, const char *name, uint64_t nlen,
+                        enum spoe_data_type type, const union spoe_data *d)
+{
+	if (name_is(name, nlen, "status"))
+		arg_int(type, d, &rep->status);
+	else if (name_is(name, nlen, "src"))
+		arg_addr(type, d, rep->src, &rep->src_len);
+	else if (name_is(name, nlen, "fp"))
+		arg_str(type, d, &rep->fp);
+	else if (name_is(name, nlen, "key_a"))
+		arg_str(type, d, &rep->key_a);
+	else if (name_is(name, nlen, "key_b"))
+		arg_str(type, d, &rep->key_b);
+}
+
+/* ------------------------------------------------------------------ */
+/* Received frames                                                    */
+/* ------------------------------------------------------------------ */
+static int handle_hello(struct bg_conn_state *st, char *p, char *end,
+                        char *out, size_t outcap, size_t *outlen)
+{
+	struct wbuf w = { out + 4, out + outcap, false };
+	bool healthcheck = false, pipelining = false, version_ok = false;
+
+	bg_proto_stats.hellos++;
+	while (p < end) {
+		char *str;
+		uint64_t sz;
+		union spoe_data d;
+		enum spoe_data_type type;
+
+		if (spoe_decode_buffer(&p, end, &str, &sz) == -1 || sz == 0)
+			goto invalid;
+		if (spoe_decode_data(&p, end, &d, &type) == -1)
+			goto invalid;
+
+		if (name_is(str, sz, "supported-versions")) {
+			if (type != SPOE_DATA_T_STR)
+				goto invalid;
+			/* list "2.0" or "1.0, 2.0": look for our version */
+			for (size_t i = 0; i + 3 <= d.chk.len; i++)
+				if (memcmp(d.chk.ptr + i, SPOP_VERSION, 3) == 0)
+					version_ok = true;
+		} else if (name_is(str, sz, "max-frame-size")) {
+			int64_t v;
+
+			if (type == SPOE_DATA_T_STR || !arg_int(type, &d, &v))
+				goto invalid;
+			if (v < 256)
+				return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_BAD_FRAME_SIZE,
+				                        "invalid max-frame-size");
+			if ((uint64_t)v < st->max_frame_size)
+				st->max_frame_size = (uint32_t)v;
+		} else if (name_is(str, sz, "healthcheck")) {
+			if (type != SPOE_DATA_T_BOOL)
+				goto invalid;
+			healthcheck = d.boolean;
+		} else if (name_is(str, sz, "capabilities")) {
+			if (type != SPOE_DATA_T_STR)
+				goto invalid;
+			for (size_t i = 0; i + 10 <= d.chk.len; i++)
+				if (memcmp(d.chk.ptr + i, "pipelining", 10) == 0)
+					pipelining = true;
+		}
+		/* "engine-id" and unknown keys: ignored */
+	}
+	if (!version_ok)
+		return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_BAD_VSN, "unsupported version");
+
+	w_header(&w, SPOE_FRM_T_AGENT_HELLO, 0, 0);
+	w_buf(&w, "version", 7);
+	w_byte(&w, SPOE_DATA_T_STR);
+	w_buf(&w, SPOP_VERSION, 3);
+	w_buf(&w, "max-frame-size", 14);
+	w_byte(&w, SPOE_DATA_T_UINT32);
+	w_varint(&w, st->max_frame_size);
+	w_buf(&w, "capabilities", 12);
+	w_byte(&w, SPOE_DATA_T_STR);
+	if (pipelining)
+		w_buf(&w, "pipelining", 10);
+	else
+		w_buf(&w, "", 0);
+	if (w_finish(&w, out, outlen) != 0)
+		return -1;
+	st->hello_done = true;
+	return healthcheck ? 1 : 0;
+
+invalid:
+	bg_proto_stats.proto_errors++;
+	return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_INVALID, "invalid frame received");
+}
+
+static int handle_notify(struct bg_engine *eng, uint64_t stream_id, uint64_t frame_id,
+                         char *p, char *end, char *out, size_t outcap, size_t *outlen,
+                         uint64_t mono_now, uint64_t wall_now)
+{
+	struct wbuf w = { out + 4, out + outcap, false };
+
+	bg_proto_stats.notifies++;
+	w_header(&w, SPOE_FRM_T_AGENT_ACK, stream_id, frame_id);
+
+	/* list of messages: name, number of arguments (1 byte), then name + typed data */
+	while (p < end) {
+		char *mname;
+		uint64_t mlen;
+		unsigned nargs;
+		struct bg_request req;
+		struct bg_report rep;
+		int kind; /* 0 unknown, 1 check-request, 2 report-response */
+
+		if (spoe_decode_buffer(&p, end, &mname, &mlen) == -1 || mlen == 0 || p >= end)
+			goto invalid;
+		nargs = (unsigned char)*p++;
+		kind = name_is(mname, mlen, "check-request") ? 1 :
+		       name_is(mname, mlen, "report-response") ? 2 : 0;
+		memset(&req, 0, sizeof(req));
+		memset(&rep, 0, sizeof(rep));
+
+		for (unsigned i = 0; i < nargs; i++) {
+			char *aname;
+			uint64_t alen;
+			union spoe_data d;
+			enum spoe_data_type type;
+
+			if (spoe_decode_buffer(&p, end, &aname, &alen) == -1)
+				goto invalid;
+			memset(&d, 0, sizeof(d));
+			if (spoe_decode_data(&p, end, &d, &type) == -1)
+				goto invalid;
+			if (kind == 1)
+				fill_request(&req, aname, alen, type, &d);
+			else if (kind == 2)
+				fill_report(&rep, aname, alen, type, &d);
+		}
+
+		if (kind == 1) {
+			struct bg_verdict v;
+
+			bg_check_request(eng, &req, &v, mono_now, wall_now);
+			w_setvar_str(&w, "fp", v.fp);
+			w_setvar_str(&w, "ja3", v.ja3);
+			w_setvar_u32(&w, "src_ok", v.src_ok);
+			w_setvar_u32(&w, "score", v.score);
+			w_setvar_str(&w, "reason", v.reason);
+			w_setvar_bool(&w, "token_ok", v.token_ok);
+			w_setvar_u32(&w, "fp_rate", v.fp_rate);
+			w_setvar_u32(&w, "fp_fails", v.fp_fails);
+			w_setvar_u32(&w, "fp_ips", v.fp_ips);
+			w_setvar_u32(&w, "key_a_rate", v.key_a_rate);
+			w_setvar_u32(&w, "key_a_fails", v.key_a_fails);
+			w_setvar_u32(&w, "key_b_rate", v.key_b_rate);
+			if (bg_debug) {
+				char ip[INET6_ADDRSTRLEN] = "-";
+
+				if (req.src_len)
+					inet_ntop(req.src_len == 4 ? AF_INET : AF_INET6, req.src, ip, sizeof(ip));
+				/* neither User-Agent nor keys in the log: address and fingerprint only */
+				fprintf(stderr, "check src=%s fp=%s ja3=%s score=%u reason=%s fp_rate=%u fp_fails=%u fp_ips=%u\n",
+				        ip, v.fp[0] ? v.fp : "-", v.ja3[0] ? v.ja3 : "-", v.score, v.reason, v.fp_rate, v.fp_fails, v.fp_ips);
+			}
+		} else if (kind == 2) {
+			bg_report_response(eng, &rep, mono_now);
+		}
+	}
+	if (w_finish(&w, out, outlen) != 0)
+		return -1;
+	return 0;
+
+invalid:
+	bg_proto_stats.proto_errors++;
+	return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_INVALID, "invalid frame received");
+}
+
+int bg_proto_handle(struct bg_engine *eng, struct bg_conn_state *st,
+                    char *frame, size_t len, char *out, size_t outcap, size_t *outlen,
+                    uint64_t mono_now, uint64_t wall_now)
+{
+	char *p = frame, *end = frame + len;
+	uint64_t stream_id, frame_id;
+	uint32_t flags;
+	unsigned char type;
+
+	*outlen = 0;
+	bg_proto_stats.frames++;
+	if (outcap < BG_MAX_REPLY)
+		return -1;
+	/* minimal header: type (1) + flags (4) + stream-id (>=1) + frame-id (>=1) */
+	if (len < 7 || len > st->max_frame_size)
+		goto invalid;
+	type = (unsigned char)*p++;
+	memcpy(&flags, p, 4);
+	flags = ntohl(flags);
+	p += 4;
+	if (decode_varint(&p, end, &stream_id) == -1 || decode_varint(&p, end, &frame_id) == -1)
+		goto invalid;
+
+	if (!st->hello_done) {
+		/* the first frame must be a complete HELLO, with no identifiers */
+		if (type != SPOE_FRM_T_HAPROXY_HELLO || stream_id != 0 || frame_id != 0)
+			goto invalid;
+		if (!(flags & SPOE_FRM_FL_FIN))
+			return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_FRAG_NOT_SUPPORTED,
+			                        "fragmentation not supported");
+		return handle_hello(st, p, end, out, outcap, outlen);
+	}
+
+	switch (type) {
+	case SPOE_FRM_T_HAPROXY_NOTIFY:
+		if (!(flags & SPOE_FRM_FL_FIN))
+			return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_FRAG_NOT_SUPPORTED,
+			                        "fragmentation not supported");
+		return handle_notify(eng, stream_id, frame_id, p, end, out, outcap, outlen,
+		                     mono_now, wall_now);
+	case SPOE_FRM_T_HAPROXY_DISCON:
+		bg_proto_stats.disconnects++;
+		return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_NONE, "normal");
+	case SPOE_FRM_T_HAPROXY_HELLO:
+		goto invalid; /* second HELLO on the same connection */
+	default:
+		return 0;     /* unknown type: ignored, as the protocol requires */
+	}
+
+invalid:
+	bg_proto_stats.proto_errors++;
+	return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_INVALID, "invalid frame received");
+}

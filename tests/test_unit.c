@@ -1,0 +1,567 @@
+/* Unit tests for spoa-botguard (JA3, hashing, counters, score, token, SPOP).
+ * GPL v2 or later. Build with -fsanitize=address,undefined. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bg.h"
+#include "frames.h"
+
+static int failures, checks;
+#define CHECK(cond) do { checks++; if (!(cond)) { failures++; \
+	fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static struct bg_str S(const char *s) { struct bg_str r = { s, strlen(s) }; return r; }
+
+static void test_ja3(void)
+{
+	struct bg_md *md = bg_md_new();
+	char fp[BG_FP_HEX_LEN + 1];
+	static char big[BG_MAX_TLS_FIELD + 2];
+
+	CHECK(md != NULL);
+	/* Vectors published in the README of the JA3 project (salesforce/ja3). */
+	CHECK(bg_ja3(md, 769, S("47-53-5-10-49161-49162-49171-49172-50-56-19-4"), S("0-10-11"),
+	             S("23-24-25"), S("0"), fp) == 0);
+	CHECK(strcmp(fp, "ada70206e40642a3e4461f35503241d5") == 0);
+	CHECK(bg_ja3(md, 769, S("4-5-10-9-100-98-3-6-19-18-99"), S(""), S(""), S(""), fp) == 0);
+	CHECK(strcmp(fp, "de350869b8c85de67a350c8d186f11e6") == 0);
+	/* Everything empty: MD5("771,,,,") can still be computed. */
+	CHECK(bg_ja3(md, 771, S(""), S(""), S(""), S(""), fp) == 0);
+	CHECK(strlen(fp) == 32);
+
+	/* Invalid lists: no fingerprint. */
+	CHECK(bg_ja3(md, 771, S("47-53-"), S(""), S(""), S(""), fp) == -1);
+	CHECK(fp[0] == '\0');
+	CHECK(bg_ja3(md, 771, S("-47"), S(""), S(""), S(""), fp) == -1);
+	CHECK(bg_ja3(md, 771, S("47--53"), S(""), S(""), S(""), fp) == -1);
+	CHECK(bg_ja3(md, 771, S("47,53"), S(""), S(""), S(""), fp) == -1);
+	CHECK(bg_ja3(md, 771, S("47"), S("0-1x"), S(""), S(""), fp) == -1);
+	CHECK(bg_ja3(md, -1, S("47"), S(""), S(""), S(""), fp) == -1);
+	CHECK(bg_ja3(md, 70000, S("47"), S(""), S(""), S(""), fp) == -1);
+	memset(big, '1', sizeof(big) - 1);
+	CHECK(bg_ja3(md, 771, S(big), S(""), S(""), S(""), fp) == -1); /* too long */
+	big[BG_MAX_TLS_FIELD] = '\0';
+	CHECK(bg_ja3(md, 771, S(big), S(""), S(""), S(""), fp) == 0);  /* right at the limit */
+	bg_md_free(md);
+}
+
+/* Vectors published in technical_details/JA4.md of the FoxIO-LLC/ja4 repository. */
+#define J4_CIPHERS "4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53"
+#define J4_EXTS    "27-0-51-16-17513-23-45-13-5-35-18-43-65281-11-10-21"
+#define J4_SIGALGS "1027-2052-1025-1283-2053-1281-2054-1537"
+
+static void test_ja4(void)
+{
+	struct bg_md *md = bg_md_new();
+	char fp[BG_FP_MAX + 1];
+	struct bg_ja4_in in;
+
+	/* exact JA4: all fields provided (possible with HAProxy >= 3.2, not with 2.8) */
+	memset(&in, 0, sizeof(in));
+	in.hello_ver = 771;
+	in.has_versions = true; in.versions = S("2570-772-771"); /* GREASE, 1.3, 1.2 */
+	in.ciphers = S("2570-" J4_CIPHERS);                      /* GREASE ignored */
+	in.exts = S(J4_EXTS "-6682");
+	in.alpn = S("h2");
+	in.has_sigalgs = true; in.sigalgs = S(J4_SIGALGS);
+	CHECK(bg_ja4(md, &in, fp) == 0);
+	CHECK(strcmp(fp, "t13d1516h2_8daaf6152771_e5627efa2ab1") == 0);
+
+	/* without signature algorithms: value published for this case (= our "ja4ns") */
+	in.has_sigalgs = false;
+	CHECK(bg_ja4(md, &in, fp) == 0);
+	CHECK(strcmp(fp, "t13d1516h2_8daaf6152771_6d807ffa2a79") == 0);
+
+	/* the order of extensions and ciphers makes no difference (that is the point) */
+	in.exts = S("21-10-11-65281-43-18-35-5-13-45-23-17513-16-51-0-27");
+	in.ciphers = S("53-47-157-156-49172-49171-52392-52393-49200-49196-49199-49195-4867-4866-4865");
+	CHECK(bg_ja4(md, &in, fp) == 0);
+	CHECK(strcmp(fp, "t13d1516h2_8daaf6152771_6d807ffa2a79") == 0);
+
+	/* supported_versions not provided: negotiated version, for lack of better */
+	in.has_versions = false; in.neg_proto = S("TLSv1.3");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp, "t13d1516h2_", 11) == 0);
+	in.neg_proto = S("TLSv1.2");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp, "t12d", 4) == 0);
+	/* no extension 43: header version; no SNI: "i"; no ALPN: "00" */
+	in.exts = S("11-10-35"); in.alpn = S(""); in.neg_proto = S("TLSv1.3");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp, "t12i150300_", 11) == 0);
+	/* ALPN: "http/1.1" -> h1; non-alphanumeric byte -> hex */
+	in.alpn = S("http/1.1");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp + 8, "h1_", 3) == 0);
+	in.alpn = S("\xab\xcd");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp + 8, "ad_", 3) == 0);
+	in.alpn = S("a");
+	CHECK(bg_ja4(md, &in, fp) == 0 && strncmp(fp + 8, "aa_", 3) == 0);
+	/* empty lists: all-zero digests */
+	in.ciphers = S(""); in.exts = S("");
+	CHECK(bg_ja4(md, &in, fp) == 0);
+	CHECK(strcmp(fp, "t12i0000aa_000000000000_000000000000") == 0);
+	/* invalid or oversized inputs */
+	in.ciphers = S("70000");
+	CHECK(bg_ja4(md, &in, fp) == -1 && fp[0] == '\0');
+	in.ciphers = S("47-x");
+	CHECK(bg_ja4(md, &in, fp) == -1);
+	in.ciphers = S("47--53");
+	CHECK(bg_ja4(md, &in, fp) == -1);
+	{
+		static char many[4 * 300 + 1];
+		for (int i = 0; i < 300; i++) memcpy(many + 4 * i, i < 299 ? "100-" : "100", i < 299 ? 4 : 3);
+		in.ciphers = S(many);
+		CHECK(bg_ja4(md, &in, fp) == -1); /* more than 256 values */
+	}
+	bg_md_free(md);
+}
+
+static void test_siphash(void)
+{
+	uint8_t key[16], in[15];
+
+	for (int i = 0; i < 16; i++) key[i] = (uint8_t)i;
+	for (int i = 0; i < 15; i++) in[i] = (uint8_t)i;
+	/* Vector from the SipHash paper (Aumasson, Bernstein), appendix A. */
+	CHECK(bg_siphash(key, in, 15) == 0xa129ca6149be45e5ULL);
+	CHECK(bg_siphash(key, in, 0) == 0x726fdb47dd0e0e31ULL);
+}
+
+static void mkreq(struct bg_request *r, unsigned ip, const char *ua, const char *ver,
+                  const char *alpn, const char *ka, const char *kb)
+{
+	memset(r, 0, sizeof(*r));
+	r->src[0] = 198; r->src[1] = 51; r->src[2] = (uint8_t)(ip >> 8); r->src[3] = (uint8_t)ip;
+	r->src_len = 4;
+	r->has_tls_ver = true; r->tls_ver = 771;
+	r->tls_proto = S("TLSv1.3");
+	r->ciphers = S(T_CIPHERS); r->exts = S(T_EXTS); r->groups = S(T_GROUPS); r->ecfmt = S("0");
+	r->ua = S(ua); r->http_ver = S(ver); r->alpn = S(alpn);
+	r->key_a = S(ka); r->key_b = S(kb);
+}
+
+static void fail_report(struct bg_engine *e, const struct bg_verdict *v, const char *ka, uint64_t now)
+{
+	struct bg_report rep = { .status = 401, .fp = S(v->fp), .key_a = S(ka) };
+
+	bg_report_response(e, &rep, now);
+}
+
+static void test_counters(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	uint64_t t = 1000;
+
+	bg_config_defaults(&cfg);
+	cfg.window_secs = 60; /* 10 s slots */
+	e = bg_engine_new(&cfg);
+	CHECK(e != NULL);
+
+	/* 3 requests from the same address: fp_rate = 3, fp_ips = 1 */
+	for (int i = 0; i < 3; i++) {
+		mkreq(&r, 1, "curl/8", "2.0", "h2", "alice", "");
+		bg_check_request(e, &r, &v, t, 0);
+	}
+	CHECK(strlen(v.fp) == 36 && strlen(v.ja3) == 32);
+	CHECK(v.fp_rate == 3 && v.fp_ips == 1 && v.key_a_rate == 3 && v.key_b_rate == 0);
+	CHECK(v.fp_fails == 0 && v.key_a_fails == 0 && v.score == 0 && strcmp(v.reason, "-") == 0);
+
+	/* a failure reported by report-response shows up on the next request */
+	fail_report(e, &v, "alice", t);
+	bg_check_request(e, &r, &v, t, 0);
+	CHECK(v.fp_fails == 1 && v.key_a_fails == 1 && v.fp_rate == 4);
+	/* a 200 does not count */
+	{ struct bg_report ok = { .status = 200, .fp = S(v.fp), .key_a = S("alice") }; bg_report_response(e, &ok, t); }
+	bg_check_request(e, &r, &v, t, 0);
+	CHECK(v.fp_fails == 1 && v.key_a_fails == 1);
+
+	/* sliding window: 30 s later everything is still there, 60 s later nothing is */
+	bg_check_request(e, &r, &v, t + 30, 0);
+	CHECK(v.fp_rate == 6 && v.fp_fails == 1);
+	bg_check_request(e, &r, &v, t + 30 + 60, 0);
+	CHECK(v.fp_rate == 1 && v.fp_fails == 0 && v.key_a_rate == 1 && v.fp_ips == 1);
+	/* expiry slot by slot */
+	bg_check_request(e, &r, &v, t + 30 + 60 + 50, 0);
+	CHECK(v.fp_rate == 2);
+	bg_check_request(e, &r, &v, t + 30 + 60 + 60, 0);
+	CHECK(v.fp_rate == 2); /* the t+90 request has just left the window, the t+140 one remains */
+
+	/* no fingerprint if the TLS version is missing: key counters still work */
+	mkreq(&r, 1, "curl/8", "1.1", "", "bob", "h1");
+	r.has_tls_ver = false;
+	bg_check_request(e, &r, &v, t + 200, 0);
+	CHECK(v.fp[0] == '\0' && v.fp_rate == 0 && v.key_a_rate == 1 && v.key_b_rate == 1);
+	bg_engine_free(e);
+}
+
+static void test_distinct_ips(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	for (unsigned i = 0; i < 10; i++) {
+		mkreq(&r, i, "x", "1.1", "", "", "");
+		bg_check_request(e, &r, &v, 500, 0);
+	}
+	CHECK(v.fp_ips >= 9 && v.fp_ips <= 11);
+	for (unsigned i = 10; i < 300; i++) {
+		mkreq(&r, i, "x", "1.1", "", "", "");
+		bg_check_request(e, &r, &v, 500, 0);
+	}
+	printf("  300 distinct addresses -> estimate %u\n", v.fp_ips);
+	CHECK(v.fp_ips >= 255 && v.fp_ips <= 345); /* +/- 15 % */
+	CHECK(v.fp_rate == 300);
+	/* the same addresses again: the estimate does not move */
+	{
+		uint32_t before = v.fp_ips;
+
+		for (unsigned i = 0; i < 300; i++) {
+			mkreq(&r, i, "x", "1.1", "", "", "");
+			bg_check_request(e, &r, &v, 500, 0);
+		}
+		CHECK(v.fp_ips == before && v.fp_rate == 600);
+	}
+	bg_engine_free(e);
+}
+
+static void test_eviction(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	char key[32];
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	/* 10 times more keys than slots: the table does not grow, it evicts */
+	for (unsigned i = 0; i < 10u * BG_KEY_SETS * BG_WAYS; i++) {
+		snprintf(key, sizeof(key), "user-%u", i);
+		mkreq(&r, 1, "x", "1.1", "", key, key);
+		r.has_tls_ver = false;
+		bg_check_request(e, &r, &v, 100, 0);
+		if (v.key_a_rate != 1) { CHECK(v.key_a_rate == 1); break; }
+	}
+	CHECK(bg_engine_stats(e)->evict_key_a >= 8u * BG_KEY_SETS * BG_WAYS);
+	CHECK(bg_engine_stats(e)->evict_key_b >= 8u * BG_KEY_SETS * BG_WAYS);
+	/* a hot key survives a flood of cold keys (LRU) */
+	for (unsigned i = 0; i < 200000; i++) {
+		mkreq(&r, 1, "x", "1.1", "", "hot", "");
+		r.has_tls_ver = false;
+		bg_check_request(e, &r, &v, 101 + i / 1000, 0);
+		if (i < 199999) {
+			snprintf(key, sizeof(key), "cold-%u", i);
+			r.key_a = S(key);
+			bg_check_request(e, &r, &v, 101 + i / 1000, 0);
+		}
+	}
+	CHECK(v.key_a_rate == 200000);
+	/* key longer than BG_MAX_KEY: only the first bytes count, with no overflow */
+	{
+		static char longkey[4 * BG_MAX_KEY + 1];
+
+		memset(longkey, 'k', sizeof(longkey) - 1);
+		mkreq(&r, 1, "x", "1.1", "", longkey, "");
+		bg_check_request(e, &r, &v, 400, 0);
+		longkey[BG_MAX_KEY + 10] = '\0';
+		r.key_a = S(longkey);
+		bg_check_request(e, &r, &v, 400, 0);
+		CHECK(v.key_a_rate == 2);
+	}
+	bg_engine_free(e);
+}
+
+static void test_score(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	char key[32];
+	unsigned first50 = 0, first80 = 0;
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+
+	/* spread: 1 request per address, all failing, all with different login names */
+	for (unsigned i = 1; i <= 100; i++) {
+		snprintf(key, sizeof(key), "victim-%u", i);
+		mkreq(&r, i, "python-requests/2.31", "1.1", "http/1.1", key, "");
+		bg_check_request(e, &r, &v, 100, 0);
+		if (!first50 && v.score >= 50) first50 = i;
+		if (!first80 && v.score >= 80) first80 = i;
+		fail_report(e, &v, key, 100);
+	}
+	printf("  spread alone: score>=50 at request %u, >=80 at request %u, final %u (%s)\n",
+	       first50, first80, v.score, v.reason);
+	CHECK(first50 > cfg.fp_ips_min && first50 < cfg.fp_ips_full);
+	CHECK(first80 >= 35 && first80 <= 50); /* ~fp_ips_full, give or take the estimate */
+	CHECK(v.score == 80 && strcmp(v.reason, "fp_spread") == 0);
+	bg_engine_free(e);
+
+	/* shared fingerprint (same browser): during the attack above, a legitimate
+	 * user has the same fingerprint. With no history they are scored like the
+	 * attacker; after a success from their address, or with a valid token, the
+	 * spread signal no longer applies to them. */
+	e = bg_engine_new(&cfg);
+	for (unsigned i = 1; i <= 100; i++) {
+		snprintf(key, sizeof(key), "victim-%u", i);
+		mkreq(&r, i, "x", "2.0", "h2", key, "");
+		bg_check_request(e, &r, &v, 100, 0);
+		fail_report(e, &v, key, 100);
+	}
+	mkreq(&r, 5000, "x", "2.0", "h2", "legit", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 80 && v.src_ok == 0);            /* first request: indistinguishable */
+	{
+		struct bg_report ok = { .status = 200, .src_len = 4, .fp = S(v.fp), .key_a = S("legit") };
+
+		memcpy(ok.src, r.src, 4);
+		bg_report_response(e, &ok, 100);
+	}
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 0 && v.src_ok == 1 && v.fp_ips > 80); /* address known to succeed */
+	mkreq(&r, 7, "x", "2.0", "h2", "victim-x", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 80);                              /* the attacker is still scored */
+	bg_config_set(&cfg, "fp_spread_exempt", "0");
+	bg_engine_set_config(e, &cfg);
+	mkreq(&r, 5000, "x", "2.0", "h2", "legit", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 80);                              /* exemption off: everyone is scored */
+	bg_config_set(&cfg, "fp_spread_exempt", "1");
+	bg_engine_free(e);
+
+	/* same spread but without failures (widespread browser): zero score */
+	e = bg_engine_new(&cfg);
+	for (unsigned i = 1; i <= 100; i++) {
+		mkreq(&r, i, "Mozilla/5.0 Chrome/120.0", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 100, 0);
+	}
+	CHECK(v.fp_ips > 80 && v.score == 0);
+
+	/* inconsistency: Chrome UA over HTTP/1.1, or without h2 ALPN */
+	mkreq(&r, 1, "Mozilla/5.0 Chrome/120.0 Safari/537.36", "1.1", "http/1.1", "", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == cfg.w_ua_incoherent && strcmp(v.reason, "ua_incoherent") == 0);
+	mkreq(&r, 1, "Mozilla/5.0 Firefox/121.0", "2.0", "", "", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == cfg.w_ua_incoherent);
+	mkreq(&r, 1, "curl/8.5.0", "1.1", "http/1.1", "", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 0);
+	bg_engine_free(e);
+
+	/* failures on the same key_a from a single address */
+	e = bg_engine_new(&cfg);
+	for (unsigned i = 1; i <= 25; i++) {
+		mkreq(&r, 1, "curl/8", "2.0", "h2", "carol", "");
+		bg_check_request(e, &r, &v, 100, 0);
+		if (i == 5) CHECK(v.score == 0);           /* 4 known failures */
+		if (i == 6) CHECK(v.score > 0 && strcmp(v.reason, "key_a_fail") == 0);
+		fail_report(e, &v, "carol", 100);
+	}
+	CHECK(v.score == cfg.w_key_a_fail && v.key_a_fails == 24);
+	bg_engine_free(e);
+
+	/* serial actions on the same key_b, rotating addresses, no failures */
+	e = bg_engine_new(&cfg);
+	first50 = first80 = 0;
+	for (unsigned i = 1; i <= 30; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "shop-42");
+		bg_check_request(e, &r, &v, 100, 0);
+		if (!first50 && v.score >= 50) first50 = i;
+		if (!first80 && v.score >= 80) first80 = i;
+	}
+	printf("  key_b series: score>=50 at request %u, >=80 at request %u\n", first50, first80);
+	CHECK(first50 == 14 && first80 == 20 && strcmp(v.reason, "key_b_rate") == 0);
+	bg_engine_free(e);
+
+	/* the score is capped at 100 */
+	bg_config_set(&cfg, "w_ua_incoherent", "90");
+	bg_config_set(&cfg, "w_no_token", "90");
+	e = bg_engine_new(&cfg);
+	mkreq(&r, 1, "Chrome/1", "1.1", "", "", "");
+	bg_check_request(e, &r, &v, 100, 0);
+	CHECK(v.score == 100);
+	bg_engine_free(e);
+}
+
+static void test_token(void)
+{
+	struct bg_config cfg;
+	const char *fp = "ada70206e40642a3e4461f35503241d5";
+	char tok[BG_MAX_TOKEN], bad[BG_MAX_TOKEN];
+	int n;
+
+	bg_config_defaults(&cfg);
+	CHECK(bg_token_mint(&cfg, fp, 2000, "00ff", tok, sizeof(tok)) == -1); /* no secret */
+	CHECK(bg_config_set(&cfg, "token_secret", "test-secret") == 0);
+	n = bg_token_mint(&cfg, fp, 2000, "0123456789abcdef", tok, sizeof(tok));
+	CHECK(n > 0 && (size_t)n == strlen(tok));
+	CHECK(bg_token_verify(&cfg, S(tok), fp, 1000));
+	CHECK(!bg_token_verify(&cfg, S(tok), fp, 2000));                 /* expired */
+	CHECK(!bg_token_verify(&cfg, S(tok), "de350869b8c85de67a350c8d186f11e6", 1000)); /* another client */
+	CHECK(!bg_token_verify(&cfg, S(tok), "", 1000));
+	CHECK(!bg_token_verify(&cfg, S(""), fp, 1000));
+	for (int i = 0; i < n; i++) {                                      /* any tampering is rejected */
+		memcpy(bad, tok, (size_t)n + 1);
+		bad[i] = bad[i] == '1' ? '2' : '1';
+		CHECK(!bg_token_verify(&cfg, S(bad), fp, 1000));
+	}
+	for (int i = 0; i < n; i++) {                                      /* and so is any truncation */
+		struct bg_str t = { tok, (size_t)i };
+		CHECK(!bg_token_verify(&cfg, t, fp, 1000));
+	}
+	bg_config_set(&cfg, "token_secret", "other-secret");
+	CHECK(!bg_token_verify(&cfg, S(tok), fp, 1000));
+	{
+		static char huge[BG_MAX_TOKEN + 50];
+
+		memset(huge, '.', sizeof(huge) - 1);
+		CHECK(!bg_token_verify(&cfg, S(huge), fp, 1000));
+	}
+}
+
+static void test_config(void)
+{
+	struct bg_config cfg;
+
+	bg_config_defaults(&cfg);
+	CHECK(bg_config_set(&cfg, "w_fp_spread", "55") == 0 && cfg.w_fp_spread == 55);
+	CHECK(bg_config_set(&cfg, "w_fp_spread", "101") == -1);
+	CHECK(bg_config_set(&cfg, "w_fp_spread", "-1") == -1);
+	CHECK(bg_config_set(&cfg, "w_fp_spread", "12abc") == -1);
+	CHECK(bg_config_set(&cfg, "unknown", "1") == -1);
+	CHECK(bg_config_set(&cfg, "window_secs", "0") == -1);
+}
+
+/* Looks up, in an ACK, the string or integer value of variable <name>. */
+static bool ack_find(const char *ack, size_t len, const char *name, char *sval, size_t slen, uint64_t *ival)
+{
+	char *p = (char *)ack + 4 + 5, *end = (char *)ack + len;
+	uint64_t x;
+
+	decode_varint(&p, end, &x);
+	decode_varint(&p, end, &x);
+	while (p < end) {
+		char *n;
+		uint64_t nl;
+		union spoe_data d;
+		enum spoe_data_type t;
+
+		p += 3; /* action type, number of arguments, scope */
+		if (spoe_decode_buffer(&p, end, &n, &nl) == -1) return false;
+		memset(&d, 0, sizeof(d));
+		if (spoe_decode_data(&p, end, &d, &t) == -1) return false;
+		if (nl == strlen(name) && memcmp(n, name, nl) == 0) {
+			if (t == SPOE_DATA_T_STR) {
+				snprintf(sval, slen, "%.*s", (int)d.chk.len, d.chk.ptr);
+			} else if (t == SPOE_DATA_T_BOOL) {
+				*ival = d.boolean;
+			} else {
+				*ival = d.uint32;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+static void test_proto(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_conn_state st;
+	struct fb f;
+	char out[BG_MAX_REPLY], s[64];
+	size_t outlen;
+	uint64_t iv = 0;
+	uint32_t n;
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	bg_conn_state_init(&st);
+
+	/* a NOTIFY before the HELLO is rejected (DISCONNECT then close) */
+	fb_check(&f, 1, "198.51.100.7", "curl/8", "2.0", "h2", "alice", "", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	CHECK(outlen > 4 && (unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
+
+	fb_hello(&f, 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_HELLO && st.hello_done);
+	memcpy(&n, out, 4);
+	CHECK(ntohl(n) == outlen - 4);
+
+	fb_check(&f, 77, "198.51.100.7", "Mozilla/5.0 Chrome/120", "1.1", "http/1.1", "alice", "", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK && (unsigned char)out[9] == 77);
+	CHECK(ack_find(out, outlen, "fp", s, sizeof(s), &iv) && strlen(s) == 36 && s[0] == 't');
+	CHECK(ack_find(out, outlen, "ja3", s, sizeof(s), &iv) && strlen(s) == 32);
+	CHECK(ack_find(out, outlen, "score", s, sizeof(s), &iv) && iv == cfg.w_ua_incoherent);
+	CHECK(ack_find(out, outlen, "fp_ips", s, sizeof(s), &iv) && iv == 1);
+	CHECK(ack_find(out, outlen, "key_a_rate", s, sizeof(s), &iv) && iv == 1);
+	CHECK(ack_find(out, outlen, "token_ok", s, sizeof(s), &iv) && iv == 0);
+	CHECK(ack_find(out, outlen, "reason", s, sizeof(s), &iv) && strcmp(s, "ua_incoherent") == 0);
+
+	/* report-response: empty ACK, and the failure shows on the next request */
+	ack_find(out, outlen, "fp", s, sizeof(s), &iv);
+	fb_report(&f, 78, 401, "198.51.100.7", s, "alice", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(outlen == 4 + 7);
+	/* same ALPN as request 77: the ALPN is part of the counting fingerprint */
+	fb_check(&f, 79, "198.51.100.7", "curl/8", "1.1", "http/1.1", "alice", "", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(ack_find(out, outlen, "fp_fails", s, sizeof(s), &iv) && iv == 1);
+	CHECK(ack_find(out, outlen, "key_a_fails", s, sizeof(s), &iv) && iv == 1);
+
+	/* frame too short, fragmented frame, second HELLO: DISCONNECT */
+	CHECK(bg_proto_handle(e, &st, f.buf, 3, out, sizeof(out), &outlen, 10, 10) == 1);
+	f.buf[4] = 0; /* FIN flag cleared */
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	fb_hello(&f, 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	/* announced argument count larger than the content: invalid, with no out-of-frame read */
+	fb_check(&f, 80, "198.51.100.7", "curl/8", "2.0", "h2", "alice", "", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f) - 5, out, sizeof(out), &outlen, 10, 10) == 1);
+
+	/* health-check HELLO: reply then close */
+	bg_conn_state_init(&st);
+	fb_hello(&f, 1);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_HELLO);
+
+	/* DISCONNECT from HAProxy */
+	bg_conn_state_init(&st);
+	fb_hello(&f, 0);
+	bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10);
+	fb_init(&f, SPOE_FRM_T_HAPROXY_DISCON, 0, 0);
+	fb_name(&f, "status-code"); *f.p++ = SPOE_DATA_T_UINT32; *f.p++ = 0;
+	fb_str(&f, "message", "normal");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
+	bg_engine_free(e);
+}
+
+int main(void)
+{
+#define RUN(t) do { printf("%s\n", #t); t(); } while (0)
+	RUN(test_ja3);
+	RUN(test_ja4);
+	RUN(test_siphash);
+	RUN(test_counters);
+	RUN(test_distinct_ips);
+	RUN(test_eviction);
+	RUN(test_score);
+	RUN(test_token);
+	RUN(test_config);
+	RUN(test_proto);
+	printf("%d checks, %d failure(s)\n", checks, failures);
+	return failures ? 1 : 0;
+}
