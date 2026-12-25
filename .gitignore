@@ -1,0 +1,7 @@
+/botguard
+/botguard-asan
+/tests/test_unit
+/tests/fuzz_frames
+/bench/out/
+/bench/certs/
+__pycache__/
