@@ -100,14 +100,51 @@ static size_t put_frame(char *dst, const struct fb *f)
 	return 4 + fb_len(f);
 }
 
+/* Walks <n> received bytes as a stream of frames and returns true once an
+ * AGENT-ACK has been seen. <hdr>/<hlen> hold a partial frame header and <skip>
+ * the bytes left in the current frame, so that frames may be split anywhere
+ * between two recv() calls. */
+static bool saw_ack(const char *buf, size_t n, unsigned char hdr[5], size_t *hlen, size_t *skip)
+{
+	bool ack = false;
+	size_t i = 0;
+
+	while (i < n) {
+		if (*skip > 0) {
+			size_t take = n - i < *skip ? n - i : *skip;
+
+			*skip -= take;
+			i += take;
+			continue;
+		}
+		hdr[(*hlen)++] = (unsigned char)buf[i++];
+		if (*hlen == 5) {
+			uint32_t flen;
+
+			memcpy(&flen, hdr, 4);
+			flen = ntohl(flen);
+			if (flen == 0)
+				_exit(1); /* not a frame: the type byte is part of it */
+			if (hdr[4] == SPOE_FRM_T_AGENT_ACK)
+				ack = true;
+			*skip = flen - 1;
+			*hlen = 0;
+		}
+	}
+	return ack;
+}
+
 /* Child process: floods the agent with NOTIFY frames for a few seconds, so
  * that its event loop always finds a descriptor ready. Writes one byte to
- * <ready_fd> once the agent has started answering its frames. */
+ * <ready_fd> once the agent has acknowledged one of these NOTIFY frames: the
+ * reply to HELLO alone proves nothing about the flood. */
 static void flood(const struct sockaddr_in *sa, int ready_fd)
 {
 	static char burst[4 + BG_MAX_FRAME], sink[1u << 16];
 	struct fb f;
-	size_t len;
+	size_t len, hlen = 0, skip = 0;
+	unsigned char hdr[5];
+	ssize_t n;
 	time_t end = time(NULL) + 8;
 	bool announced = false;
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -127,8 +164,8 @@ static void flood(const struct sockaddr_in *sa, int ready_fd)
 	while (time(NULL) < end) {
 		if (send(fd, burst, len, MSG_NOSIGNAL) <= 0)
 			break; /* the agent is gone */
-		while (recv(fd, sink, sizeof(sink), MSG_DONTWAIT) > 0) {
-			if (!announced) {
+		while ((n = recv(fd, sink, sizeof(sink), MSG_DONTWAIT)) > 0) {
+			if (saw_ack(sink, (size_t)n, hdr, &hlen, &skip) && !announced) {
 				announced = true;
 				if (write(ready_fd, "r", 1) != 1)
 					_exit(1);

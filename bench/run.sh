@@ -30,6 +30,15 @@ on_exit() {
 
 mkdir -p "$HERE/out" "$HERE/certs"
 
+# One run at a time: the containers, the network and the port have fixed names,
+# so a second run would remove the first one's containers and each driver would
+# then signal the other's agent. The lock is released when this shell exits.
+exec 9>"$HERE/out/.lock"
+if ! flock -n 9; then
+    echo "another bench run is in progress (lock: $HERE/out/.lock)" >&2
+    exit 1
+fi
+
 # Self-signed bench certificate (throwaway key, readable by the HAProxy container user).
 if [ ! -s "$HERE/certs/botguard.pem" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=botguard.test" \
