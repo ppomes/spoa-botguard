@@ -20,6 +20,14 @@ cleanup() {
     docker network rm "$NET" >/dev/null 2>&1 || true
 }
 
+# Runs on every exit, including a failed start under "set -e": the exit status
+# of the script is preserved.
+on_exit() {
+    if [ "${KEEP:-0}" != 1 ]; then
+        cleanup
+    fi
+}
+
 mkdir -p "$HERE/out" "$HERE/certs"
 
 # Self-signed bench certificate (throwaway key, readable by the HAProxy container user).
@@ -33,6 +41,9 @@ fi
 docker build -q -t botguard-agent -f "$HERE/Dockerfile.agent" "$ROOT" >/dev/null
 
 cleanup
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 docker network create --subnet "$SUBNET" "$NET" >/dev/null
 docker run -d --name botguard-agent --init --network "$NET" --ip "$AGENT_IP" \
     --user "$(id -u):$(id -g)" \
@@ -51,7 +62,4 @@ status=0
 python3 "$HERE/bench.py" --mode "$MODE" --port "$PORT" --out "$HERE/out" || status=$?
 
 docker logs botguard-haproxy > "$HERE/out/haproxy-$MODE.log" 2>&1 || true
-if [ "${KEEP:-0}" != 1 ]; then
-    cleanup
-fi
 exit "$status"

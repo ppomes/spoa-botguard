@@ -4,3 +4,4 @@ botguard
 botguard-asan
 tests/test_unit
 tests/fuzz_frames
+tests/test_pipeline

@@ -467,9 +467,17 @@ def firefox(paths_by_port, sniff_port):
         call("POST", f"/session/{sid}/url", {"url": f"https://localhost:{sniff_port}/"})
         return res, version
     finally:
-        if sid:
-            call("DELETE", f"/session/{sid}")
-        gecko.terminate()
+        try:
+            if sid:
+                call("DELETE", f"/session/{sid}")
+        finally:
+            # always stop and reap the driver, even if the deletion timed out
+            gecko.terminate()
+            try:
+                gecko.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                gecko.kill()
+                gecko.wait()
 
 
 def scenario_browsers():
@@ -643,6 +651,15 @@ def pct(values, p):
     return v[min(len(v) - 1, int(len(v) * p / 100))]
 
 
+def recv_some(sock):
+    """One recv(); an empty result means the peer closed the connection, which
+    would otherwise make a 'read until complete' loop spin forever."""
+    chunk = sock.recv(65536)
+    if not chunk:
+        raise ConnectionError("connection closed before the response was complete")
+    return chunk
+
+
 def scenario_latency(n=3000, warmup=200):
     """Added latency: one persistent TLS connection, alternating between a path
     with SPOE (/api/login: check-request + report-response) and a path without
@@ -655,26 +672,28 @@ def scenario_latency(n=3000, warmup=200):
                    "Content-Length: 0\r\n\r\n").encode())
         data = b""
         while b"\r\n\r\n" not in data:
-            data += s.recv(65536)
+            data += recv_some(s)
         head, _, body = data.partition(b"\r\n\r\n")
         clen = 0
         for line in head.split(b"\r\n"):
             if line.lower().startswith(b"content-length:"):
                 clen = int(line.split(b":")[1])
         while len(body) < clen:
-            body += s.recv(65536)
+            body += recv_some(s)
         return (time.perf_counter_ns() - t0) / 1000.0, head
 
     with_spoe, without = [], []
-    for i in range(n + warmup):
-        a, head = rq("/api/login?result=200")
-        b, _ = rq("/noapi/login?result=200")
-        if i == warmup and b"score=0" not in head:
-            raise RuntimeError("the SPOE path is not scored: " + head.decode(errors="replace"))
-        if i >= warmup:
-            with_spoe.append(a)
-            without.append(b)
-    s.close()
+    try:
+        for i in range(n + warmup):
+            a, head = rq("/api/login?result=200")
+            b, _ = rq("/noapi/login?result=200")
+            if i == warmup and b"score=0" not in head:
+                raise RuntimeError("the SPOE path is not scored: " + head.decode(errors="replace"))
+            if i >= warmup:
+                with_spoe.append(a)
+                without.append(b)
+    finally:
+        s.close()
     stats = agent_stats()
     return {"requests_per_path": n,
             "with_spoe_us": {"p50": round(pct(with_spoe, 50)), "p99": round(pct(with_spoe, 99))},
