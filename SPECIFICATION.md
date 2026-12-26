@@ -4,7 +4,10 @@ Working name: `spoa-botguard`. An open-source SPOE agent written in C that score
 sensitive requests using signals the IP address does not provide, and leaves the
 decision to the HAProxy configuration.
 
-This document describes the scope and the interface. Nothing has been coded.
+This document is the design specification: it describes the scope and the
+interface. A prototype implements part of it; what is and is not implemented is
+listed in the "Done / not done" section of `README.md`. The rule language of
+section 11 is a proposal and has not been implemented.
 
 ## 1. The problem to solve
 

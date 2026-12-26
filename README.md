@@ -16,7 +16,7 @@ Dependencies: libc, libm, libcrypto (OpenSSL ≥ 3.0, `libssl-dev` headers), gcc
 
 ```sh
 make            # ./botguard binary (-Wall -Wextra -Werror, PIE, RELRO, stack protector)
-make test       # unit tests + deterministic fuzz of the decoder, under ASan/UBSan
+make test       # unit tests, deterministic fuzz of the decoder, pipelining test, under ASan/UBSan
 ./botguard -l 127.0.0.1 -p 12345 -c bench/botguard.conf [-d]
 ```
 
@@ -38,7 +38,7 @@ KEEP=1 bench/run.sh   # leaves the containers running so you can look around
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core bench/run.sh
 ```
 
-The script builds the `botguard-agent` image (Debian bookworm, compiles and
+The script builds the `botguard-agent` image (Debian trixie, compiles and
 runs `make test`), creates the `botguard-net` network, starts `botguard-agent`
 and `botguard-haproxy` (official `haproxy:2.8` image, port published on
 `127.0.0.1:18443` only), replays the scenarios (~40 s, ~1 min 30 with the
@@ -143,9 +143,16 @@ Sliding window of 300 s, split into 6 slots. Failures arrive through
   set is full, an expired entry is recycled, otherwise the least recently used
   one.
 - No received string is copied or stored: only a SipHash-2-4 hash with a random
-  key is kept. Lengths are bounded (`src/bg.h`): TLS lists 4,096 bytes and 256
-  values (beyond that, or if malformed: no fingerprint), keys 256 bytes taken
-  into account, UA 512 bytes examined, token 256 bytes.
+  key is kept. Lengths are bounded (`src/bg.h`): TLS lists 4,096 bytes, keys
+  256 bytes taken into account, UA 512 bytes examined, token 256 bytes.
+- The two fingerprints validate their input separately. JA3 needs every list
+  (ciphers, extensions, groups, formats) to be well formed and within 4,096
+  bytes; it has no limit on the number of values. ja4ns only reads the
+  ciphers and the extensions, and also rejects a list of more than 256
+  values (GREASE excluded). `bg.fp` is the ja4ns, or the JA3 when the ja4ns
+  cannot be computed: a list of 257 well-formed ciphers therefore still gets
+  a fingerprint (the JA3), and malformed groups leave `bg.ja3` empty without
+  affecting `bg.fp`. There is no fingerprint only when both fail.
 - Distinct addresses per fingerprint: linear counting over 512 bits per slot,
   hence an **estimate** (±1 to ±3 up to 60, a few % around 300, saturation
   around 3,000).
@@ -321,8 +328,11 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (327 checks + 300,000 mutated frames): no report, on the host
-  (gcc 11) and in the image (gcc 12).
+- `make test` (372 checks, 300,000 mutated frames, and a burst of 200
+  pipelined frames sent to the instrumented binary): no report, on the host
+  (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
+  because the ASan runtime of gcc 12 (bookworm) fails at start-up, at random,
+  on kernels with a large address-space randomisation.
 - `bench/run.sh asan`, browser scenarios included: 12 starts/stops of the
   instrumented agent, exit code 0 every time, 0 AddressSanitizer reports, 0
   leaks (LeakSanitizer enabled), 0 UBSan errors.
@@ -396,15 +406,15 @@ at <https://github.com/haproxy/spoa-example> (commit used:
 | `src/ja4.c` | written from the JA4 specification, without reusing any code | GPL v2 or later (provisional); method: see below |
 | everything else (`src/`, `tests/`, `bench/`) | written for this project | GPL v2 or later (provisional) |
 
-Changes to the reused headers (marked `botguard:`): bound on the shift in
-`decode_varint`, length comparisons without out-of-buffer pointer arithmetic,
+Changes to the reused headers (marked `botguard:`): bound on the shift and
+overflow check in `decode_varint`, length comparisons without out-of-buffer pointer arithmetic,
 removal of two unused encoders, local includes. Not taken from `spoa.c`:
 libevent, threads, asynchronous mode, fragmentation; added: check of the
 minimum length of a frame and exact comparison of key names.
 
 Since `proto.c` derives from a GPL v2+ file, the binary is under GPL v2+ until
 that file is rewritten from the SPOP specification alone. The full text of the
-license (a `COPYING` file) still has to be added before publication.
+license is in the `COPYING` file.
 
 **JA4.** Read in <https://github.com/FoxIO-LLC/ja4> (commit `97a6b51`):
 
