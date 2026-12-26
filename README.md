@@ -147,12 +147,15 @@ Sliding window of 300 s, split into 6 slots. Failures arrive through
   256 bytes taken into account, UA 512 bytes examined, token 256 bytes.
 - The two fingerprints validate their input separately. JA3 needs every list
   (ciphers, extensions, groups, formats) to be well formed and within 4,096
-  bytes; it has no limit on the number of values. ja4ns only reads the
-  ciphers and the extensions, and also rejects a list of more than 256
-  values (GREASE excluded). `bg.fp` is the ja4ns, or the JA3 when the ja4ns
-  cannot be computed: a list of 257 well-formed ciphers therefore still gets
-  a fingerprint (the JA3), and malformed groups leave `bg.ja3` empty without
-  affecting `bg.fp`. There is no fingerprint only when both fail.
+  bytes; it has no limit on the number of values. ja4ns reads the ciphers and
+  the extensions, plus the optional `tls_sigalgs` and `tls_versions` lists
+  when HAProxy sends them (not possible with 2.8); each of these lists must
+  be well formed, within 4,096 bytes and of at most 256 values (GREASE
+  excluded). `bg.fp` is the ja4ns, or the JA3 when the ja4ns cannot be
+  computed: a list of 257 well-formed ciphers, or a malformed optional list
+  next to valid ciphers and extensions, therefore still gets a fingerprint
+  (the JA3), and malformed groups leave `bg.ja3` empty without affecting
+  `bg.fp`. There is no fingerprint only when both fail.
 - Distinct addresses per fingerprint: linear counting over 512 bits per slot,
   hence an **estimate** (±1 to ±3 up to 60, a few % around 300, saturation
   around 3,000).
@@ -328,7 +331,7 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (372 checks, 300,000 mutated frames, and a burst of 200
+- `make test` (373 checks, 300,000 mutated frames, and a burst of 200
   pipelined frames sent to the instrumented binary): no report, on the host
   (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
   because the ASan runtime of gcc 12 (bookworm) fails at start-up, at random,

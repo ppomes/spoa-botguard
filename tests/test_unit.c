@@ -225,6 +225,13 @@ static void test_fp_fallback(void)
 	bg_check_request(e, &r, &v, 10, 0);
 	CHECK(v.ja3[0] == '\0' && v.fp[0] == 't');
 
+	/* malformed optional list: same fallback, despite valid ciphers and extensions */
+	mkreq(&r, 1, "x", "1.1", "", "", "");
+	r.has_sigalgs = true;
+	r.sigalgs = S("1027-x");
+	bg_check_request(e, &r, &v, 10, 0);
+	CHECK(strlen(v.ja3) == 32 && strcmp(v.fp, v.ja3) == 0);
+
 	/* both fail: no fingerprint at all */
 	mkreq(&r, 1, "x", "1.1", "", "", "");
 	r.ciphers = S("47-x");

@@ -23,20 +23,53 @@
 #define BURST 200
 
 static pid_t agent = -1;
+static char agent_log[] = "/tmp/botguard-pipeline-XXXXXX"; /* stderr of the agent */
+static int agent_log_fd = -1;
 
-static void stop_agent(void)
+/* Copies what the agent wrote on stderr (sanitizer reports included). */
+static void show_agent_log(void)
 {
-	if (agent > 0) {
-		kill(agent, SIGTERM);
-		waitpid(agent, NULL, 0);
-		agent = -1;
+	char buf[4096];
+	ssize_t n;
+
+	if (agent_log_fd < 0 || lseek(agent_log_fd, 0, SEEK_SET) != 0)
+		return;
+	fprintf(stderr, "--- agent stderr ---\n");
+	while ((n = read(agent_log_fd, buf, sizeof(buf))) > 0)
+		fwrite(buf, 1, (size_t)n, stderr);
+	fprintf(stderr, "--- end of agent stderr ---\n");
+}
+
+static void drop_agent_log(void)
+{
+	if (agent_log_fd >= 0) {
+		close(agent_log_fd);
+		unlink(agent_log);
+		agent_log_fd = -1;
 	}
+}
+
+/* Stops the agent and reaps it. Returns 0 if it exited cleanly with status 0:
+ * a sanitizer report at shutdown makes the instrumented binary exit non-zero. */
+static int stop_agent(void)
+{
+	int status = 0;
+
+	if (agent <= 0)
+		return -1;
+	kill(agent, SIGTERM);
+	if (waitpid(agent, &status, 0) != agent)
+		status = -1;
+	agent = -1;
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
 }
 
 static int fail(const char *msg)
 {
 	fprintf(stderr, "FAIL pipeline: %s\n", msg);
 	stop_agent();
+	show_agent_log();
+	drop_agent_log();
 	return 1;
 }
 
@@ -73,9 +106,12 @@ int main(int argc, char **argv)
 	close(probe);
 	snprintf(port, sizeof(port), "%u", (unsigned)ntohs(sa.sin_port));
 
+	agent_log_fd = mkstemp(agent_log);
+	if (agent_log_fd < 0)
+		return fail("no temporary file");
 	agent = fork();
 	if (agent == 0) {
-		if (!freopen("/dev/null", "w", stderr))
+		if (dup2(agent_log_fd, STDERR_FILENO) < 0)
 			_exit(126);
 		execl(bin, bin, "-l", "127.0.0.1", "-p", port, (char *)NULL);
 		_exit(127);
@@ -89,10 +125,12 @@ int main(int argc, char **argv)
 			break;
 		if (fd >= 0)
 			close(fd);
-		if (tries == 200 || waitpid(agent, NULL, WNOHANG) == agent) {
-			agent = -1;
-			return fail("the agent does not listen");
+		if (waitpid(agent, NULL, WNOHANG) == agent) {
+			agent = -1; /* already reaped: nothing left to stop */
+			return fail("the agent exited before listening");
 		}
+		if (tries == 200)
+			return fail("the agent does not listen"); /* still running: fail() stops it */
 		usleep(10000);
 	}
 
@@ -141,11 +179,12 @@ int main(int argc, char **argv)
 	}
 	close(fd);
 	if (acks != BURST) {
-		fprintf(stderr, "FAIL pipeline: %u ACK received for %u NOTIFY sent in one burst\n", acks, BURST);
-		stop_agent();
-		return 1;
+		fprintf(stderr, "%u ACK received for %u NOTIFY sent in one burst\n", acks, BURST);
+		return fail("missing replies");
 	}
-	stop_agent();
+	if (stop_agent() != 0)
+		return fail("the agent did not exit cleanly");
+	drop_agent_log();
 	printf("pipeline: %u NOTIFY in one burst, %u ACK\n", BURST, acks);
 	return 0;
 }
