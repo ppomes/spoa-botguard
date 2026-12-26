@@ -252,6 +252,35 @@ static void fill_report(struct bg_report *rep, const char *name, uint64_t nlen,
 /* ------------------------------------------------------------------ */
 /* Received frames                                                    */
 /* ------------------------------------------------------------------ */
+/* supported-versions is a comma-separated list of "major.minor" such as "2.0"
+ * or "1.0, 2.0". A peer that announces a minor version of major 2 also speaks
+ * the earlier minors, hence 2.0: any "2.<digits>" entry is accepted. */
+static bool version_list_ok(const char *s, size_t len)
+{
+	size_t i = 0;
+
+	while (i < len) {
+		size_t b = i, e;
+
+		while (i < len && s[i] != ',')
+			i++;
+		e = i++;
+		while (b < e && s[b] == ' ')
+			b++;
+		while (e > b && s[e - 1] == ' ')
+			e--;
+		if (e - b >= 3 && s[b] == SPOP_VERSION[0] && s[b + 1] == '.') {
+			size_t k = b + 2;
+
+			while (k < e && s[k] >= '0' && s[k] <= '9')
+				k++;
+			if (k == e)
+				return true;
+		}
+	}
+	return false;
+}
+
 static int handle_hello(struct bg_conn_state *st, char *p, char *end,
                         char *out, size_t outcap, size_t *outlen)
 {
@@ -273,10 +302,7 @@ static int handle_hello(struct bg_conn_state *st, char *p, char *end,
 		if (name_is(str, sz, "supported-versions")) {
 			if (type != SPOE_DATA_T_STR)
 				goto invalid;
-			/* list "2.0" or "1.0, 2.0": look for our version */
-			for (size_t i = 0; i + 3 <= d.chk.len; i++)
-				if (memcmp(d.chk.ptr + i, SPOP_VERSION, 3) == 0)
-					version_ok = true;
+			version_ok = version_list_ok(d.chk.ptr, d.chk.len);
 		} else if (name_is(str, sz, "max-frame-size")) {
 			int64_t v;
 

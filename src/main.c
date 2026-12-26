@@ -337,13 +337,23 @@ int main(int argc, char **argv)
 	struct bg_config cfg;
 	struct bg_engine *eng;
 	struct sigaction sa;
-	char err[256];
+	sigset_t blocked, unblocked;
+	char err[256], *endp;
+	long lport;
 	int port = 12345, lfd, opt;
 
 	while ((opt = getopt(argc, argv, "l:p:c:m:dh")) != -1) {
 		switch (opt) {
 		case 'l': addr = optarg; break;
-		case 'p': port = atoi(optarg); break;
+		case 'p':
+			errno = 0;
+			lport = strtol(optarg, &endp, 10);
+			if (errno || endp == optarg || *endp != '\0' || lport < 1 || lport > 65535) {
+				fprintf(stderr, "invalid port: %s\n", optarg);
+				return 2;
+			}
+			port = (int)lport;
+			break;
 		case 'c': conf = optarg; break;
 		case 'm': mint_fp = optarg; break;
 		case 'd': bg_debug = 1; break;
@@ -366,6 +376,20 @@ int main(int argc, char **argv)
 		usage(argv[0]);
 		return 2;
 	}
+
+	/* The handled signals stay blocked except while the loop waits in
+	 * epoll_pwait(): a signal that arrives just before the wait would
+	 * otherwise set its flag and leave the loop asleep until the next event. */
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGTERM);
+	sigaddset(&blocked, SIGINT);
+	sigaddset(&blocked, SIGHUP);
+	sigaddset(&blocked, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &blocked, &unblocked);
+	sigdelset(&unblocked, SIGTERM);
+	sigdelset(&unblocked, SIGINT);
+	sigdelset(&unblocked, SIGHUP);
+	sigdelset(&unblocked, SIGUSR1);
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = on_signal;
@@ -393,7 +417,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "botguard listening on %s:%d (window %us)\n", addr, port, cfg.window_secs);
 
 	while (!got_term) {
-		int n = epoll_wait(epfd, evs, 64, -1);
+		int n = epoll_pwait(epfd, evs, 64, -1, &unblocked);
 
 		if (got_hup) {
 			got_hup = 0;

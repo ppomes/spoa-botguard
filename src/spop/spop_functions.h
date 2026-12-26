@@ -254,6 +254,8 @@ spoe_decode_data(char **buf, char *end, union spoe_data *data, enum spoe_data_ty
 		case SPOE_DATA_T_UINT32:
 			if (decode_varint(&p, end, &sz) == -1)
 				return -1;
+			if (sz > UINT32_MAX) /* botguard: malformed, not truncated */
+				return -1;
 			data->uint32 = sz;
 			break;
 		case SPOE_DATA_T_UINT64:

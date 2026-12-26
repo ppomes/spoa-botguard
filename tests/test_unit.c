@@ -276,6 +276,86 @@ static void test_distinct_ips(void)
 	bg_engine_free(e);
 }
 
+/* A window that is not a multiple of the number of slots keeps its length. */
+static void test_window_length(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	uint64_t t = 1100; /* a multiple of 11: the first event opens a slot */
+
+	bg_config_defaults(&cfg);
+	CHECK(bg_config_set(&cfg, "window_secs", "11") == 0);
+	e = bg_engine_new(&cfg);
+	mkreq(&r, 1, "x", "1.1", "", "alice", "");
+	bg_check_request(e, &r, &v, t, 0);
+	CHECK(v.key_a_rate == 1);
+	bg_check_request(e, &r, &v, t + 10, 0);
+	CHECK(v.key_a_rate == 2); /* 10 s later, inside an 11 s window */
+	bg_check_request(e, &r, &v, t + 11, 0);
+	CHECK(v.key_a_rate == 2); /* the first event has left, the second remains */
+	bg_engine_free(e);
+
+	/* same thing after a reload */
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	bg_config_set(&cfg, "window_secs", "11");
+	bg_engine_set_config(e, &cfg);
+	bg_check_request(e, &r, &v, t, 0);
+	bg_check_request(e, &r, &v, t + 10, 0);
+	CHECK(v.key_a_rate == 2);
+	bg_engine_free(e);
+}
+
+/* The least recently used entry is evicted, even when every access of the set
+ * happened within the same second. */
+static void test_lru_same_second(void)
+{
+	const uint8_t *hkey = (const uint8_t *)"botguard-testkey";
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	char keys[5][16];
+	unsigned found = 0;
+	uint64_t set = 0;
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey);
+	/* five key_a values that fall into the same set of the table */
+	for (unsigned i = 0; found < 5 && i < 10000000; i++) {
+		char k[16];
+		uint64_t h;
+
+		snprintf(k, sizeof(k), "k%u", i);
+		h = bg_siphash(hkey, k, strlen(k)) & (BG_KEY_SETS - 1);
+		if (found == 0)
+			set = h;
+		if (h == set)
+			memcpy(keys[found++], k, sizeof(k));
+	}
+	CHECK(found == 5);
+	for (unsigned i = 0; i < 4; i++) { /* H, A, B, C fill the set */
+		mkreq(&r, 1, "x", "1.1", "", keys[i], "");
+		bg_check_request(e, &r, &v, 1000, 0);
+		CHECK(v.key_a_rate == 1);
+	}
+	mkreq(&r, 1, "x", "1.1", "", keys[0], "");
+	bg_check_request(e, &r, &v, 1000, 0); /* H again: now the most recent */
+	CHECK(v.key_a_rate == 2);
+	mkreq(&r, 1, "x", "1.1", "", keys[4], "");
+	bg_check_request(e, &r, &v, 1000, 0); /* a fifth key evicts one entry */
+	mkreq(&r, 1, "x", "1.1", "", keys[0], "");
+	bg_check_request(e, &r, &v, 1000, 0);
+	CHECK(v.key_a_rate == 3);             /* H was kept */
+	mkreq(&r, 1, "x", "1.1", "", keys[1], "");
+	bg_check_request(e, &r, &v, 1000, 0);
+	CHECK(v.key_a_rate == 1);             /* A, the oldest, was the one evicted */
+	bg_engine_free(e);
+}
+
 static void test_eviction(void)
 {
 	struct bg_config cfg;
@@ -643,6 +723,54 @@ static void test_proto(void)
 	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
 	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
 
+	/* supported-versions is a list of "major.minor": major 2 with any minor is
+	 * accepted, a mere substring match is not */
+	{
+		static const struct { const char *list; bool ok; } vs[] = {
+			{ "2.0", true }, { "1.0, 2.0", true }, { "2.1", true }, { "2.10,3.0", true },
+			{ "12.0", false }, { "1.0", false }, { "2.", false }, { "2.0x", false }, { "", false },
+		};
+
+		for (size_t i = 0; i < sizeof(vs) / sizeof(vs[0]); i++) {
+			int ret;
+
+			bg_conn_state_init(&st);
+			fb_init(&f, SPOE_FRM_T_HAPROXY_HELLO, 0, 0);
+			fb_str(&f, "supported-versions", vs[i].list);
+			fb_name(&f, "max-frame-size"); *f.p++ = SPOE_DATA_T_UINT32; encode_varint(16380, &f.p, f.end);
+			fb_str(&f, "capabilities", "pipelining");
+			ret = bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10);
+			CHECK(ret == (vs[i].ok ? 0 : 1));
+			CHECK((unsigned char)out[4] == (vs[i].ok ? SPOE_FRM_T_AGENT_HELLO : SPOE_FRM_T_AGENT_DISCON));
+		}
+	}
+
+	/* a UINT32 that does not fit in 32 bits is malformed, not truncated:
+	 * 4294967552 must not be taken for a max-frame-size of 256 */
+	bg_conn_state_init(&st);
+	fb_init(&f, SPOE_FRM_T_HAPROXY_HELLO, 0, 0);
+	fb_str(&f, "supported-versions", "2.0");
+	fb_name(&f, "max-frame-size"); *f.p++ = SPOE_DATA_T_UINT32; encode_varint(4294967552ULL, &f.p, f.end);
+	fb_str(&f, "capabilities", "pipelining");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON && !st.hello_done);
+	/* ... and 4294967697 must not be counted as a 401 */
+	{
+		uint64_t before = bg_engine_stats(e)->failures_counted, rep_before = bg_engine_stats(e)->reports;
+
+		bg_conn_state_init(&st);
+		fb_hello(&f, 0);
+		bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10);
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 9, 2);
+		fb_msg(&f, "report-response", 3);
+		fb_ip4(&f, "src", "198.51.100.7");
+		fb_name(&f, "status"); *f.p++ = SPOE_DATA_T_UINT32; encode_varint(4294967697ULL, &f.p, f.end);
+		fb_str(&f, "fp", "ada70206e40642a3e4461f35503241d5");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+		CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
+		CHECK(bg_engine_stats(e)->failures_counted == before && bg_engine_stats(e)->reports == rep_before);
+	}
+
 	/* the negotiated max-frame-size bounds the replies too: with 256 bytes,
 	 * one check-request fits in an ACK, two do not */
 	bg_conn_state_init(&st);
@@ -676,6 +804,8 @@ int main(void)
 	RUN(test_counters);
 	RUN(test_fp_fallback);
 	RUN(test_distinct_ips);
+	RUN(test_window_length);
+	RUN(test_lru_same_second);
 	RUN(test_eviction);
 	RUN(test_score);
 	RUN(test_token);

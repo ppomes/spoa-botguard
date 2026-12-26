@@ -23,7 +23,7 @@
 struct centry {
 	uint64_t key;                 /* hash of the key; 0 = free entry */
 	uint64_t last_slot;           /* absolute number of the most recent slot */
-	uint64_t last_seen;           /* seconds, for LRU eviction */
+	uint64_t last_seen;           /* access sequence number of the table, for LRU eviction */
 	uint32_t ev[BG_SLOTS];        /* events per slot */
 	uint32_t fail[BG_SLOTS];      /* failures per slot */
 };
@@ -40,6 +40,7 @@ struct table {
 	size_t    esize;
 	uint32_t  nsets;              /* power of 2 */
 	bool      has_ips;
+	uint64_t  seq;                /* access counter: timestamps in seconds cannot order accesses */
 	uint64_t *evictions;
 };
 
@@ -48,7 +49,6 @@ struct bg_engine {
 	struct bg_stats  stats;
 	struct bg_md    *md;
 	uint8_t          hkey[16];
-	uint64_t         slot_secs;
 	struct table     fp, ka, kb, pair;
 };
 
@@ -115,6 +115,7 @@ static int table_init(struct table *t, uint32_t nsets, size_t esize, bool has_ip
 static void table_reset(struct table *t)
 {
 	memset(t->mem, 0, (size_t)t->nsets * BG_WAYS * t->esize);
+	t->seq = 0;
 }
 
 /* Advances the entry to slot <cur>, clearing the slots that have expired. */
@@ -138,7 +139,7 @@ static void entry_advance(const struct table *t, struct centry *e, uint64_t cur)
 	e->last_slot = cur;
 }
 
-static struct centry *table_get(struct table *t, uint64_t key, uint64_t cur, uint64_t now, bool create)
+static struct centry *table_get(struct table *t, uint64_t key, uint64_t cur, bool create)
 {
 	char *set;
 	struct centry *victim = NULL;
@@ -153,7 +154,7 @@ static struct centry *table_get(struct table *t, uint64_t key, uint64_t cur, uin
 
 		if (e->key == key) {
 			entry_advance(t, e, cur);
-			e->last_seen = now;
+			e->last_seen = ++t->seq;
 			return e;
 		}
 		dead = e->key == 0 || (cur > e->last_slot && cur - e->last_slot >= BG_SLOTS);
@@ -173,7 +174,7 @@ static struct centry *table_get(struct table *t, uint64_t key, uint64_t cur, uin
 	memset(victim, 0, t->esize);
 	victim->key = key;
 	victim->last_slot = cur;
-	victim->last_seen = now;
+	victim->last_seen = ++t->seq;
 	return victim;
 }
 
@@ -214,6 +215,15 @@ static uint32_t fp_ips_estimate(const struct fpentry *f)
 /* ------------------------------------------------------------------ */
 /* Engine                                                             */
 /* ------------------------------------------------------------------ */
+/* Absolute number of the slot that contains <mono_now>. The window is split
+ * into BG_SLOTS slots whose boundaries are computed from the whole window, so
+ * that a window that is not a multiple of BG_SLOTS keeps its length
+ * (window_secs >= BG_SLOTS is enforced by the configuration). */
+static uint64_t slot_of(const struct bg_engine *eng, uint64_t mono_now)
+{
+	return mono_now * BG_SLOTS / eng->cfg.window_secs;
+}
+
 struct bg_engine *bg_engine_new(const struct bg_config *cfg)
 {
 	struct bg_engine *eng = calloc(1, sizeof(*eng));
@@ -231,7 +241,6 @@ struct bg_engine *bg_engine_new(const struct bg_config *cfg)
 		return NULL;
 	}
 	eng->cfg = *cfg;
-	eng->slot_secs = cfg->window_secs / BG_SLOTS ? cfg->window_secs / BG_SLOTS : 1;
 	return eng;
 }
 
@@ -261,7 +270,6 @@ void bg_engine_set_config(struct bg_engine *eng, const struct bg_config *cfg)
 		table_reset(&eng->pair);
 	}
 	eng->cfg = *cfg;
-	eng->slot_secs = cfg->window_secs / BG_SLOTS ? cfg->window_secs / BG_SLOTS : 1;
 }
 
 const struct bg_config *bg_engine_config(const struct bg_engine *eng) { return &eng->cfg; }
@@ -331,7 +339,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now)
 {
 	const struct bg_config *c = &eng->cfg;
-	uint64_t cur = mono_now / eng->slot_secs;
+	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	unsigned pts, best = 0, total = 0;
 
@@ -360,7 +368,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	} else {
 		struct bg_str fps = { v->fp, strlen(v->fp) };
 		struct centry *pe;
-		struct fpentry *f = (struct fpentry *)table_get(&eng->fp, key_hash(eng, fps), cur, mono_now, true);
+		struct fpentry *f = (struct fpentry *)table_get(&eng->fp, key_hash(eng, fps), cur, true);
 
 		bump(&f->c.ev[idx]);
 		if (req->src_len) {
@@ -372,20 +380,20 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 		v->fp_fails = sum_slots(f->c.fail);
 		v->fp_ips = fp_ips_estimate(f);
 		if (req->src_len &&
-		    (pe = table_get(&eng->pair, pair_hash(eng, fps, req->src, req->src_len), cur, mono_now, false)))
+		    (pe = table_get(&eng->pair, pair_hash(eng, fps, req->src, req->src_len), cur, false)))
 			v->src_ok = sum_slots(pe->ev);
 	}
 
 	/* --- per-key counters --- */
 	if (req->key_a.len) {
-		struct centry *e = table_get(&eng->ka, key_hash(eng, req->key_a), cur, mono_now, true);
+		struct centry *e = table_get(&eng->ka, key_hash(eng, req->key_a), cur, true);
 
 		bump(&e->ev[idx]);
 		v->key_a_rate = sum_slots(e->ev);
 		v->key_a_fails = sum_slots(e->fail);
 	}
 	if (req->key_b.len) {
-		struct centry *e = table_get(&eng->kb, key_hash(eng, req->key_b), cur, mono_now, true);
+		struct centry *e = table_get(&eng->kb, key_hash(eng, req->key_b), cur, true);
 
 		bump(&e->ev[idx]);
 		v->key_b_rate = sum_slots(e->ev);
@@ -435,14 +443,14 @@ static bool status_is_failure(int64_t status)
 
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now)
 {
-	uint64_t cur = mono_now / eng->slot_secs;
+	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	struct centry *e;
 
 	eng->stats.reports++;
 	/* a success (2xx/3xx) is recorded for the (fingerprint, address) pair */
 	if (rep->status >= 200 && rep->status < 400 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
-		e = table_get(&eng->pair, pair_hash(eng, rep->fp, rep->src, rep->src_len), cur, mono_now, true);
+		e = table_get(&eng->pair, pair_hash(eng, rep->fp, rep->src, rep->src_len), cur, true);
 		bump(&e->ev[idx]);
 	}
 	if (!status_is_failure(rep->status))
@@ -450,9 +458,9 @@ void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint
 	eng->stats.failures_counted++;
 	/* no creation here: the entry exists if check-request was handled */
 	if (rep->fp.len && rep->fp.len <= BG_FP_MAX &&
-	    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, mono_now, false)))
+	    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, false)))
 		bump(&e->fail[idx]);
 	if (rep->key_a.len &&
-	    (e = table_get(&eng->ka, key_hash(eng, rep->key_a), cur, mono_now, false)))
+	    (e = table_get(&eng->ka, key_hash(eng, rep->key_a), cur, false)))
 		bump(&e->fail[idx]);
 }
