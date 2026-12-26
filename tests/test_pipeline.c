@@ -82,6 +82,69 @@ static size_t put_frame(char *dst, const struct fb *f)
 	return 4 + fb_len(f);
 }
 
+/* Child process: floods the agent with NOTIFY frames for a few seconds, so
+ * that its event loop always finds a descriptor ready. */
+static void flood(const struct sockaddr_in *sa)
+{
+	static char burst[4 + BG_MAX_FRAME], sink[1u << 16];
+	struct fb f;
+	size_t len;
+	time_t end = time(NULL) + 8;
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+	if (fd < 0 || connect(fd, (const struct sockaddr *)sa, sizeof(*sa)) != 0)
+		_exit(1);
+	fb_hello(&f, 0);
+	len = put_frame(burst, &f);
+	if (send(fd, burst, len, MSG_NOSIGNAL) != (ssize_t)len)
+		_exit(1);
+	len = 0;
+	for (unsigned i = 0; i < 50; i++) {
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, i + 1, 1);
+		fb_msg(&f, "check-request", 0);
+		len += put_frame(burst + len, &f);
+	}
+	while (time(NULL) < end) {
+		if (send(fd, burst, len, MSG_NOSIGNAL) <= 0)
+			break; /* the agent is gone */
+		while (recv(fd, sink, sizeof(sink), MSG_DONTWAIT) > 0)
+			;
+	}
+	_exit(0);
+}
+
+/* A signal must be handled while traffic keeps the event loop busy: SIGTERM
+ * sent under a flood has to stop the agent at once, not when the flood ends.
+ * Returns 0 if the agent exited cleanly in time. */
+static int stop_under_flood(const struct sockaddr_in *sa)
+{
+	pid_t kids[4];
+	int status = 0, ret = -1;
+
+	for (int i = 0; i < 4; i++) {
+		kids[i] = fork();
+		if (kids[i] == 0)
+			flood(sa);
+	}
+	usleep(500000);
+	kill(agent, SIGTERM);
+	for (int ms = 0; ms < 2000; ms += 10) {
+		if (waitpid(agent, &status, WNOHANG) == agent) {
+			agent = -1;
+			ret = WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+			break;
+		}
+		usleep(10000);
+	}
+	for (int i = 0; i < 4; i++) {
+		if (kids[i] > 0) {
+			kill(kids[i], SIGKILL);
+			waitpid(kids[i], NULL, 0);
+		}
+	}
+	return ret;
+}
+
 int main(int argc, char **argv)
 {
 	const char *bin = argc > 1 ? argv[1] : "./botguard";
@@ -182,9 +245,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "%u ACK received for %u NOTIFY sent in one burst\n", acks, BURST);
 		return fail("missing replies");
 	}
-	if (stop_agent() != 0)
-		return fail("the agent did not exit cleanly");
+	if (stop_under_flood(&sa) != 0)
+		return fail("SIGTERM under a flood of frames did not stop the agent cleanly within 2 s");
 	drop_agent_log();
-	printf("pipeline: %u NOTIFY in one burst, %u ACK\n", BURST, acks);
+	printf("pipeline: %u NOTIFY in one burst, %u ACK; SIGTERM handled under flood\n", BURST, acks);
 	return 0;
 }

@@ -334,7 +334,8 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 ### ASan / UBSan
 
 - `make test` (409 checks, 300,000 mutated frames, and a burst of 200
-  pipelined frames sent to the instrumented binary): no report, on the host
+  pipelined frames, then a SIGTERM under a flood of frames, on both
+  binaries): no report, on the host
   (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
   because the ASan runtime of gcc 12 (bookworm) fails at start-up, at random,
   on kernels with a large address-space randomisation.

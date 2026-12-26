@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -336,11 +337,10 @@ int main(int argc, char **argv)
 	struct epoll_event evs[64], ev;
 	struct bg_config cfg;
 	struct bg_engine *eng;
-	struct sigaction sa;
-	sigset_t blocked, unblocked;
+	sigset_t blocked;
 	char err[256], *endp;
 	long lport;
-	int port = 12345, lfd, opt;
+	int port = 12345, lfd, sigfd, opt;
 
 	while ((opt = getopt(argc, argv, "l:p:c:m:dh")) != -1) {
 		switch (opt) {
@@ -377,26 +377,17 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	/* The handled signals stay blocked except while the loop waits in
-	 * epoll_pwait(): a signal that arrives just before the wait would
-	 * otherwise set its flag and leave the loop asleep until the next event. */
+	/* The handled signals are blocked and read from a signalfd that sits in
+	 * the epoll set. A signal therefore wakes the loop up even if it arrives
+	 * just before the wait, and it is also seen when traffic keeps the loop
+	 * busy, because the descriptor is read after every wait. */
 	sigemptyset(&blocked);
 	sigaddset(&blocked, SIGTERM);
 	sigaddset(&blocked, SIGINT);
 	sigaddset(&blocked, SIGHUP);
 	sigaddset(&blocked, SIGUSR1);
-	sigprocmask(SIG_BLOCK, &blocked, &unblocked);
-	sigdelset(&unblocked, SIGTERM);
-	sigdelset(&unblocked, SIGINT);
-	sigdelset(&unblocked, SIGHUP);
-	sigdelset(&unblocked, SIGUSR1);
-
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_handler = on_signal;
-	sigaction(SIGTERM, &sa, NULL);
-	sigaction(SIGINT, &sa, NULL);
-	sigaction(SIGHUP, &sa, NULL);
-	sigaction(SIGUSR1, &sa, NULL);
+	sigprocmask(SIG_BLOCK, &blocked, NULL);
+	sigfd = signalfd(-1, &blocked, SFD_NONBLOCK | SFD_CLOEXEC);
 	signal(SIGPIPE, SIG_IGN);
 
 	eng = bg_engine_new(&cfg);
@@ -406,7 +397,7 @@ int main(int argc, char **argv)
 	}
 	lfd = listen_on(addr, port);
 	epfd = epoll_create1(EPOLL_CLOEXEC);
-	if (lfd < 0 || epfd < 0) {
+	if (lfd < 0 || epfd < 0 || sigfd < 0) {
 		fprintf(stderr, "cannot listen on %s:%d: %s\n", addr, port, strerror(errno));
 		bg_engine_free(eng);
 		return 1;
@@ -414,10 +405,20 @@ int main(int argc, char **argv)
 	ev.events = EPOLLIN;
 	ev.data.ptr = NULL; /* NULL = listening socket */
 	epoll_ctl(epfd, EPOLL_CTL_ADD, lfd, &ev);
+	ev.events = EPOLLIN;
+	ev.data.ptr = &sigfd; /* only there to wake the loop up */
+	epoll_ctl(epfd, EPOLL_CTL_ADD, sigfd, &ev);
 	fprintf(stderr, "botguard listening on %s:%d (window %us)\n", addr, port, cfg.window_secs);
 
 	while (!got_term) {
-		int n = epoll_pwait(epfd, evs, 64, -1, &unblocked);
+		int n = epoll_wait(epfd, evs, 64, -1);
+		struct signalfd_siginfo si;
+
+		/* pending signals, whatever the wait returned */
+		while (read(sigfd, &si, sizeof(si)) == (ssize_t)sizeof(si))
+			on_signal((int)si.ssi_signo);
+		if (got_term)
+			break;
 
 		if (got_hup) {
 			got_hup = 0;
@@ -439,6 +440,8 @@ int main(int argc, char **argv)
 				do_accept(lfd);
 				continue;
 			}
+			if ((void *)c == (void *)&sigfd)
+				continue; /* already read above */
 			/* A connection appears only once per batch: no use after free. */
 			if (evs[i].events & (EPOLLERR | EPOLLHUP)) {
 				conn_close(c);
@@ -454,6 +457,7 @@ int main(int argc, char **argv)
 	dump_stats(eng);
 	/* Free everything, so that leak analysis comes out clean. */
 	close(lfd);
+	close(sigfd);
 	for (int i = 0; i < BG_MAX_CONNS; i++)
 		if (conns[i])
 			conn_close(conns[i]);

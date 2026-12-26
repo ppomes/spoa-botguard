@@ -28,11 +28,13 @@ tests/test_pipeline: tests/test_pipeline.c tests/frames.h $(HDRS)
 	$(CC) $(WARN) -O1 -g $(SAN) -D_GNU_SOURCE -Isrc -o $@ tests/test_pipeline.c
 
 # Unit tests + deterministic fuzz of the frame decoder, under ASan/UBSan, then
-# the event loop of the instrumented binary against a burst of pipelined frames.
-test: tests/test_unit tests/fuzz_frames tests/test_pipeline botguard-asan
+# the event loop of both binaries against a burst of pipelined frames and a
+# SIGTERM sent under a flood.
+test: tests/test_unit tests/fuzz_frames tests/test_pipeline botguard botguard-asan
 	./tests/test_unit
 	./tests/fuzz_frames 300000
 	./tests/test_pipeline ./botguard-asan
+	./tests/test_pipeline ./botguard
 
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline
