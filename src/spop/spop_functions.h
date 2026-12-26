@@ -99,7 +99,11 @@ decode_varint(char **buf, char *end, uint64_t *i)
 	do {
 		if (p >= (unsigned char *)end)
 			return -1;
-		if (r > 56) /* botguard: varint too long, bounded shift */
+		/* botguard: bounded shift. The last group of a 64-bit value sits at
+		 * shift 60 and carries 4 bits; anything beyond does not fit. */
+		if (r > 60 || (r == 60 && *p > 15))
+			return -1;
+		if ((uint64_t)*p << r > UINT64_MAX - *i)
 			return -1;
 		*i += (uint64_t)*p << r;
 		r  += 7;

@@ -55,6 +55,8 @@ int main(int argc, char **argv)
 		frame = malloc(len ? len : 1);
 		if (len <= fb_len(seed))
 			memcpy(frame, seed->buf, len);
+		else /* noise longer than the seed: every byte comes from the generator */
+			for (size_t i = 0; i < len; i++) frame[i] = (char)rnd();
 		if (rnd() % 6 == 1)
 			for (size_t i = 0; i < len; i++) frame[i] = (char)rnd();
 		else

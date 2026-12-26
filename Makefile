@@ -18,18 +18,23 @@ botguard: $(CORE) src/main.c $(HDRS)
 botguard-asan: $(CORE) src/main.c $(HDRS)
 	$(CC) $(WARN) -O1 -g $(SAN) -D_GNU_SOURCE -o $@ $(CORE) src/main.c $(LIBS)
 
-tests/test_unit: $(CORE) tests/test_unit.c $(HDRS)
+tests/test_unit: $(CORE) tests/test_unit.c tests/frames.h $(HDRS)
 	$(CC) $(WARN) -O1 -g $(SAN) -D_GNU_SOURCE -Isrc -o $@ $(CORE) tests/test_unit.c $(LIBS)
 
-tests/fuzz_frames: $(CORE) tests/fuzz_frames.c $(HDRS)
+tests/fuzz_frames: $(CORE) tests/fuzz_frames.c tests/frames.h $(HDRS)
 	$(CC) $(WARN) -O1 -g $(SAN) -D_GNU_SOURCE -Isrc -o $@ $(CORE) tests/fuzz_frames.c $(LIBS)
 
-# Unit tests + deterministic fuzz of the frame decoder, under ASan/UBSan.
-test: tests/test_unit tests/fuzz_frames
+tests/test_pipeline: tests/test_pipeline.c tests/frames.h $(HDRS)
+	$(CC) $(WARN) -O1 -g $(SAN) -D_GNU_SOURCE -Isrc -o $@ tests/test_pipeline.c
+
+# Unit tests + deterministic fuzz of the frame decoder, under ASan/UBSan, then
+# the event loop of the instrumented binary against a burst of pipelined frames.
+test: tests/test_unit tests/fuzz_frames tests/test_pipeline botguard-asan
 	./tests/test_unit
 	./tests/fuzz_frames 300000
+	./tests/test_pipeline ./botguard-asan
 
 clean:
-	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames
+	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline
 
 .PHONY: all test clean

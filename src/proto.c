@@ -326,11 +326,14 @@ invalid:
 	return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_INVALID, "invalid frame received");
 }
 
-static int handle_notify(struct bg_engine *eng, uint64_t stream_id, uint64_t frame_id,
+static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
+                         uint64_t stream_id, uint64_t frame_id,
                          char *p, char *end, char *out, size_t outcap, size_t *outlen,
                          uint64_t mono_now, uint64_t wall_now)
 {
-	struct wbuf w = { out + 4, out + outcap, false };
+	/* the negotiated max-frame-size bounds the frames sent as well */
+	size_t acklim = outcap - 4 < st->max_frame_size ? outcap : 4 + (size_t)st->max_frame_size;
+	struct wbuf w = { out + 4, out + acklim, false };
 
 	bg_proto_stats.notifies++;
 	w_header(&w, SPOE_FRM_T_AGENT_ACK, stream_id, frame_id);
@@ -399,7 +402,7 @@ static int handle_notify(struct bg_engine *eng, uint64_t stream_id, uint64_t fra
 		}
 	}
 	if (w_finish(&w, out, outlen) != 0)
-		return -1;
+		return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_TOO_BIG, "frame is too big");
 	return 0;
 
 invalid:
@@ -445,7 +448,7 @@ int bg_proto_handle(struct bg_engine *eng, struct bg_conn_state *st,
 		if (!(flags & SPOE_FRM_FL_FIN))
 			return reply_disconnect(out, outcap, outlen, SPOE_FRM_ERR_FRAG_NOT_SUPPORTED,
 			                        "fragmentation not supported");
-		return handle_notify(eng, stream_id, frame_id, p, end, out, outcap, outlen,
+		return handle_notify(eng, st, stream_id, frame_id, p, end, out, outcap, outlen,
 		                     mono_now, wall_now);
 	case SPOE_FRM_T_HAPROXY_DISCON:
 		bg_proto_stats.disconnects++;

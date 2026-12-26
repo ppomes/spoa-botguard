@@ -155,8 +155,9 @@ static int conn_flush(struct conn *c)
 	return 0;
 }
 
-/* Handles every complete frame in the read buffer. */
-static void conn_process(struct conn *c, struct bg_engine *eng)
+/* Handles the complete frames of the read buffer, as long as the write buffer
+ * has room for one more reply. Returns -1 if the connection was closed. */
+static int conn_process_frames(struct conn *c, struct bg_engine *eng)
 {
 	size_t off = 0;
 
@@ -170,7 +171,7 @@ static void conn_process(struct conn *c, struct bg_engine *eng)
 		flen = ntohl(flen);
 		if (flen > c->st.max_frame_size) {
 			conn_close(c); /* announced frame is too large: drop the connection */
-			return;
+			return -1;
 		}
 		if (c->rlen - off - 4 < flen)
 			break; /* incomplete frame */
@@ -187,7 +188,7 @@ static void conn_process(struct conn *c, struct bg_engine *eng)
 		off += 4 + (size_t)flen;
 		if (ret < 0) {
 			conn_close(c);
-			return;
+			return -1;
 		}
 		c->wlen += outlen;
 		if (ret > 0)
@@ -197,8 +198,28 @@ static void conn_process(struct conn *c, struct bg_engine *eng)
 		memmove(c->rbuf, c->rbuf + off, c->rlen - off);
 		c->rlen -= off;
 	}
-	if (conn_flush(c) == 0)
-		conn_update_events(c);
+	return 0;
+}
+
+/* Handles every complete frame in the read buffer. */
+static void conn_process(struct conn *c, struct bg_engine *eng)
+{
+	for (;;) {
+		bool stalled;
+
+		if (conn_process_frames(c, eng) != 0)
+			return;
+		/* stopped for lack of write space, possibly with frames left over */
+		stalled = !c->closing && WBUF_SIZE - c->wlen < BG_MAX_REPLY;
+		if (conn_flush(c) != 0)
+			return;
+		/* If the replies went out at once, nothing will wake this connection
+		 * up for the frames left in the read buffer: resume them here. If
+		 * some output is still pending, EPOLLOUT does it. */
+		if (!stalled || c->wlen != 0)
+			break;
+	}
+	conn_update_events(c);
 }
 
 static void conn_readable(struct conn *c, struct bg_engine *eng)

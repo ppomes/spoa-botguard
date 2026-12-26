@@ -177,6 +177,9 @@ void bg_engine_free(struct bg_engine *eng);
 void bg_engine_set_config(struct bg_engine *eng, const struct bg_config *cfg);
 const struct bg_config *bg_engine_config(const struct bg_engine *eng);
 const struct bg_stats  *bg_engine_stats(const struct bg_engine *eng);
+/* For the tests only: replaces the random hash key drawn by bg_engine_new().
+ * To be called before the first request, since stored hashes depend on it. */
+void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16]);
 
 /* mono_now: seconds of a monotonic clock; wall_now: Unix seconds. */
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,

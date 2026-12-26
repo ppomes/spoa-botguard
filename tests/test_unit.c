@@ -195,6 +195,44 @@ static void test_counters(void)
 	bg_engine_free(e);
 }
 
+/* The two fingerprints validate their input separately (README, "Memory and
+ * hostile input"): bg.fp falls back on the JA3 when the ja4ns cannot be
+ * computed, and a JA3 failure does not affect the ja4ns. */
+static void test_fp_fallback(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	static char many[257 * 2];
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+
+	/* 257 well-formed ciphers: too many for the ja4ns, fine for the JA3 */
+	for (unsigned i = 0; i < 257; i++) {
+		many[2 * i] = '5';
+		many[2 * i + 1] = i == 256 ? '\0' : '-';
+	}
+	mkreq(&r, 1, "x", "1.1", "", "", "");
+	r.ciphers = S(many);
+	bg_check_request(e, &r, &v, 10, 0);
+	CHECK(strlen(v.ja3) == 32 && strcmp(v.fp, v.ja3) == 0);
+
+	/* malformed groups: no JA3, the ja4ns is unaffected */
+	mkreq(&r, 1, "x", "1.1", "", "", "");
+	r.groups = S("29-x");
+	bg_check_request(e, &r, &v, 10, 0);
+	CHECK(v.ja3[0] == '\0' && v.fp[0] == 't');
+
+	/* both fail: no fingerprint at all */
+	mkreq(&r, 1, "x", "1.1", "", "", "");
+	r.ciphers = S("47-x");
+	bg_check_request(e, &r, &v, 10, 0);
+	CHECK(v.ja3[0] == '\0' && v.fp[0] == '\0');
+	bg_engine_free(e);
+}
+
 static void test_distinct_ips(void)
 {
 	struct bg_config cfg;
@@ -204,6 +242,8 @@ static void test_distinct_ips(void)
 
 	bg_config_defaults(&cfg);
 	e = bg_engine_new(&cfg);
+	/* fixed key: the bounds below must not depend on the random hash key */
+	bg_engine_set_hash_key(e, (const uint8_t *)"botguard-testkey");
 	for (unsigned i = 0; i < 10; i++) {
 		mkreq(&r, i, "x", "1.1", "", "", "");
 		bg_check_request(e, &r, &v, 500, 0);
@@ -439,6 +479,55 @@ static void test_config(void)
 	CHECK(bg_config_set(&cfg, "w_fp_spread", "12abc") == -1);
 	CHECK(bg_config_set(&cfg, "unknown", "1") == -1);
 	CHECK(bg_config_set(&cfg, "window_secs", "0") == -1);
+
+	/* a read error is not an empty file: opening a directory succeeds,
+	 * reading it fails, and the configuration must be left untouched */
+	{
+		struct bg_config before;
+		char err[256] = "";
+
+		bg_config_set(&cfg, "w_fp_spread", "55");
+		before = cfg;
+		CHECK(bg_config_load(&cfg, "/", err, sizeof(err)) == -1);
+		CHECK(err[0] != '\0');
+		CHECK(memcmp(&before, &cfg, sizeof(cfg)) == 0);
+	}
+}
+
+/* Varints: every value the encoder can produce must decode back. */
+static void test_varint(void)
+{
+	static const uint64_t vals[] = {
+		0, 239, 240, 2287, 2288, UINT32_MAX, (1ULL << 53) - 1, 1ULL << 53,
+		(1ULL << 60) - 1, 1ULL << 60, (1ULL << 63) - 1, 1ULL << 63,
+		UINT64_MAX - 1, UINT64_MAX,
+	};
+	/* one group too many, and a last group that overflows 64 bits */
+	static const unsigned char too_long[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 };
+	static const unsigned char overflow[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f };
+	char buf[16], *p;
+	uint64_t v;
+
+	for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++) {
+		int n, m;
+
+		p = buf;
+		n = encode_varint(vals[i], &p, buf + sizeof(buf));
+		CHECK(n > 0 && n <= 10);
+		p = buf;
+		v = ~vals[i];
+		m = decode_varint(&p, buf + n, &v);
+		CHECK(m == n && v == vals[i]);
+	}
+	memcpy(buf, too_long, sizeof(too_long));
+	p = buf;
+	CHECK(decode_varint(&p, buf + sizeof(too_long), &v) == -1);
+	memcpy(buf, overflow, sizeof(overflow));
+	p = buf;
+	CHECK(decode_varint(&p, buf + sizeof(overflow), &v) == -1);
+	/* truncated: the continuation bit announces a byte that is not there */
+	p = buf;
+	CHECK(decode_varint(&p, buf + 3, &v) == -1);
 }
 
 /* Looks up, in an ACK, the string or integer value of variable <name>. */
@@ -546,6 +635,28 @@ static void test_proto(void)
 	fb_str(&f, "message", "normal");
 	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
 	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
+
+	/* the negotiated max-frame-size bounds the replies too: with 256 bytes,
+	 * one check-request fits in an ACK, two do not */
+	bg_conn_state_init(&st);
+	fb_init(&f, SPOE_FRM_T_HAPROXY_HELLO, 0, 0);
+	fb_str(&f, "supported-versions", "2.0");
+	fb_name(&f, "max-frame-size"); *f.p++ = SPOE_DATA_T_UINT32; encode_varint(256, &f.p, f.end);
+	fb_str(&f, "capabilities", "pipelining");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(st.max_frame_size == 256);
+	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 7, 1);
+	fb_msg(&f, "check-request", 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK && outlen - 4 <= 256);
+	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 8, 1);
+	fb_msg(&f, "check-request", 0);
+	fb_msg(&f, "check-request", 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 1);
+	CHECK(outlen > 4 && outlen - 4 <= 256);
+	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_DISCON);
+	/* header (7 bytes), "status-code" (12), type (1), then the code itself */
+	CHECK((unsigned char)out[4 + 7 + 13] == SPOE_FRM_ERR_TOO_BIG);
 	bg_engine_free(e);
 }
 
@@ -556,11 +667,13 @@ int main(void)
 	RUN(test_ja4);
 	RUN(test_siphash);
 	RUN(test_counters);
+	RUN(test_fp_fallback);
 	RUN(test_distinct_ips);
 	RUN(test_eviction);
 	RUN(test_score);
 	RUN(test_token);
 	RUN(test_config);
+	RUN(test_varint);
 	RUN(test_proto);
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures ? 1 : 0;

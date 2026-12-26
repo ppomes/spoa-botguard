@@ -146,6 +146,11 @@ int bg_config_load(struct bg_config *cfg, const char *path, char *err, size_t er
 			return -1;
 		}
 	}
+	if (ferror(f)) { /* fgets() returns NULL on a read error as well as at end of file */
+		snprintf(err, errlen, "%s: %s", path, strerror(errno));
+		fclose(f);
+		return -1;
+	}
 	fclose(f);
 	if (tmp.fp_ips_full < tmp.fp_ips_min || tmp.key_a_fail_full < tmp.key_a_fail_min ||
 	    tmp.key_b_rate_full < tmp.key_b_rate_min) {

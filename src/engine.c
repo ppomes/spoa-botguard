@@ -235,6 +235,11 @@ struct bg_engine *bg_engine_new(const struct bg_config *cfg)
 	return eng;
 }
 
+void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16])
+{
+	memcpy(eng->hkey, key, sizeof(eng->hkey));
+}
+
 void bg_engine_free(struct bg_engine *eng)
 {
 	if (!eng)
