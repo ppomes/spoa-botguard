@@ -165,7 +165,8 @@ struct bg_report {
 
 struct bg_stats {
 	uint64_t checks, reports, failures_counted;
-	uint64_t fp_invalid;         /* check-request with no computable fingerprint */
+	uint64_t fingerprints;       /* "fingerprint" messages: no counter, no score */
+	uint64_t fp_invalid;         /* check-request or fingerprint with no computable fingerprint */
 	uint64_t evict_fp, evict_key_a, evict_key_b, evict_pair; /* evictions of entries still alive */
 	uint64_t score_ge50, score_ge80;
 };
@@ -185,6 +186,10 @@ void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16]);
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now);
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now);
+/* Fingerprints only: touches no counter and computes no score. Both strings
+ * are left empty when the TLS fields do not allow a fingerprint. */
+void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
+                    char fp[BG_FP_MAX + 1], char ja3[BG_FP_HEX_LEN + 1]);
 
 /* Keyed hash (SipHash-2-4) used by the tables. */
 uint64_t bg_siphash(const uint8_t key[16], const void *data, size_t len);

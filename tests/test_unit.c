@@ -795,6 +795,104 @@ static void test_proto(void)
 	bg_engine_free(e);
 }
 
+/* Scope byte of the SET-VAR action for variable <name>, -1 if absent. */
+static int ack_scope(const char *ack, size_t len, const char *name)
+{
+	char *p = (char *)ack + 4 + 5, *end = (char *)ack + len;
+	uint64_t x;
+
+	decode_varint(&p, end, &x);
+	decode_varint(&p, end, &x);
+	while (p < end) {
+		char *n;
+		uint64_t nl;
+		union spoe_data d;
+		enum spoe_data_type t;
+		int scope = (unsigned char)p[2];
+
+		p += 3; /* action type, number of arguments, scope */
+		if (spoe_decode_buffer(&p, end, &n, &nl) == -1) return -1;
+		memset(&d, 0, sizeof(d));
+		if (spoe_decode_data(&p, end, &d, &t) == -1) return -1;
+		if (nl == strlen(name) && memcmp(n, name, nl) == 0)
+			return scope;
+	}
+	return -1;
+}
+
+/* Stage 0: the "fingerprint" message returns the fingerprints at session
+ * scope and touches neither the counters nor the score. */
+static void test_fingerprint_msg(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_conn_state st;
+	struct fb f;
+	char out[BG_MAX_REPLY], fp[64], ja3[64], s[64];
+	size_t outlen;
+	uint64_t iv = 0;
+
+	bg_config_defaults(&cfg);
+	e = bg_engine_new(&cfg);
+	bg_conn_state_init(&st);
+	fb_hello(&f, 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+
+	for (unsigned i = 0; i < 3; i++) {
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 10 + i, 1);
+		fb_msg(&f, "fingerprint", 7);
+		fb_int(&f, "tls_ver", 771);
+		fb_str(&f, "tls_ciphers", T_CIPHERS);
+		fb_str(&f, "tls_exts", T_EXTS);
+		fb_str(&f, "tls_groups", T_GROUPS);
+		fb_str(&f, "tls_ecfmt", "0-1-2");
+		fb_str(&f, "tls_proto", "TLSv1.3");
+		fb_str(&f, "alpn", "http/1.1");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK);
+	}
+	CHECK(ack_find(out, outlen, "fp", fp, sizeof(fp), &iv) && strlen(fp) == 36 && fp[0] == 't');
+	CHECK(ack_find(out, outlen, "ja3", ja3, sizeof(ja3), &iv) && strlen(ja3) == 32);
+	CHECK(ack_scope(out, outlen, "fp") == SPOE_SCOPE_SESS);
+	CHECK(ack_scope(out, outlen, "ja3") == SPOE_SCOPE_SESS);
+	/* nothing but the two fingerprints */
+	CHECK(!ack_find(out, outlen, "score", s, sizeof(s), &iv));
+	CHECK(!ack_find(out, outlen, "fp_rate", s, sizeof(s), &iv));
+	CHECK(bg_engine_stats(e)->fingerprints == 3 && bg_engine_stats(e)->checks == 0);
+
+	/* same fingerprints as check-request for the same ClientHello, and the
+	 * three messages above were not counted: this is the first request */
+	fb_check(&f, 20, "198.51.100.7", "curl/8", "1.1", "http/1.1", "", "", "");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(ack_find(out, outlen, "fp", s, sizeof(s), &iv) && strcmp(s, fp) == 0);
+	CHECK(ack_find(out, outlen, "ja3", s, sizeof(s), &iv) && strcmp(s, ja3) == 0);
+	CHECK(ack_scope(out, outlen, "fp") == SPOE_SCOPE_TXN);
+	CHECK(ack_find(out, outlen, "fp_rate", s, sizeof(s), &iv) && iv == 1);
+
+	/* no TLS field: an empty ACK, so that the variables stay unset */
+	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 21, 1);
+	fb_msg(&f, "fingerprint", 1);
+	fb_str(&f, "alpn", "http/1.1");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(outlen == 4 + 7 && (unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK);
+	CHECK(bg_engine_stats(e)->fp_invalid == 1);
+
+	/* ja4ns cannot be computed (malformed optional list), JA3 can: fp falls
+	 * back to JA3, as it does for check-request */
+	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 22, 1);
+	fb_msg(&f, "fingerprint", 6);
+	fb_int(&f, "tls_ver", 771);
+	fb_str(&f, "tls_ciphers", T_CIPHERS);
+	fb_str(&f, "tls_exts", T_EXTS);
+	fb_str(&f, "tls_groups", T_GROUPS);
+	fb_str(&f, "tls_ecfmt", "0-1-2");
+	fb_str(&f, "tls_sigalgs", "1027-x");
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+	CHECK(ack_find(out, outlen, "fp", fp, sizeof(fp), &iv) && strlen(fp) == 32);
+	CHECK(ack_find(out, outlen, "ja3", ja3, sizeof(ja3), &iv) && strcmp(fp, ja3) == 0);
+	bg_engine_free(e);
+}
+
 int main(void)
 {
 #define RUN(t) do { printf("%s\n", #t); t(); } while (0)
@@ -812,6 +910,7 @@ int main(void)
 	RUN(test_config);
 	RUN(test_varint);
 	RUN(test_proto);
+	RUN(test_fingerprint_msg);
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures ? 1 : 0;
 }

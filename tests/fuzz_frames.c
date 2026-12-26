@@ -21,7 +21,7 @@ int main(int argc, char **argv)
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 10) : 100000;
 	struct bg_config cfg;
 	struct bg_engine *e;
-	struct fb seeds[4];
+	struct fb seeds[5];
 	char out[BG_MAX_REPLY];
 	unsigned long acks = 0, discons = 0, closes = 0;
 
@@ -36,11 +36,20 @@ int main(int argc, char **argv)
 	fb_report(&seeds[2], 6, 401, "203.0.113.9", "ada70206e40642a3e4461f35503241d5", "alice", "42");
 	fb_init(&seeds[3], SPOE_FRM_T_HAPROXY_DISCON, 0, 0);
 	fb_str(&seeds[3], "message", "bye");
+	fb_init(&seeds[4], SPOE_FRM_T_HAPROXY_NOTIFY, 7, 1);
+	fb_msg(&seeds[4], "fingerprint", 7);
+	fb_int(&seeds[4], "tls_ver", 771);
+	fb_str(&seeds[4], "tls_ciphers", T_CIPHERS);
+	fb_str(&seeds[4], "tls_exts", T_EXTS);
+	fb_str(&seeds[4], "tls_groups", T_GROUPS);
+	fb_str(&seeds[4], "tls_ecfmt", "0-1-2");
+	fb_str(&seeds[4], "tls_proto", "TLSv1.3");
+	fb_str(&seeds[4], "alpn", "h2");
 
 	for (unsigned long it = 0; it < iters; it++) {
 		struct bg_conn_state st;
 		/* exact-size heap copy: any read overrun is caught by ASan */
-		const struct fb *seed = &seeds[rnd() % 4];
+		const struct fb *seed = &seeds[rnd() % 5];
 		size_t len = fb_len(seed), outlen;
 		char *frame;
 		int ret;

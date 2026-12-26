@@ -335,6 +335,37 @@ static unsigned ramp(unsigned w, uint32_t n, unsigned lo, unsigned hi)
 	return (unsigned)((uint64_t)w * (n - lo + 1) / (hi - lo + 1));
 }
 
+/* JA3 for comparison; the counting fingerprint is the sorted variant (ja4ns),
+ * stable even when the client shuffles the order of its extensions; failing
+ * that, JA3. Both strings are left empty when nothing can be computed. */
+static void fingerprints(struct bg_engine *eng, const struct bg_request *req,
+                         char fp[BG_FP_MAX + 1], char ja3[BG_FP_HEX_LEN + 1])
+{
+	struct bg_ja4_in j4 = {
+		.hello_ver = req->tls_ver, .neg_proto = req->tls_proto,
+		.has_versions = req->has_versions, .versions = req->versions,
+		.ciphers = req->ciphers, .exts = req->exts, .alpn = req->alpn,
+		.has_sigalgs = req->has_sigalgs, .sigalgs = req->sigalgs,
+	};
+
+	fp[0] = ja3[0] = '\0';
+	if (!req->has_tls_ver)
+		return;
+	if (bg_ja3(eng->md, req->tls_ver, req->ciphers, req->exts, req->groups, req->ecfmt, ja3) != 0)
+		ja3[0] = '\0';
+	if (bg_ja4(eng->md, &j4, fp) != 0)
+		memcpy(fp, ja3, BG_FP_HEX_LEN + 1);
+}
+
+void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
+                    char fp[BG_FP_MAX + 1], char ja3[BG_FP_HEX_LEN + 1])
+{
+	eng->stats.fingerprints++;
+	fingerprints(eng, req, fp, ja3);
+	if (fp[0] == '\0')
+		eng->stats.fp_invalid++;
+}
+
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now)
 {
@@ -347,22 +378,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	v->reason = "-";
 	eng->stats.checks++;
 
-	/* --- fingerprints: JA3 for comparison; the counting fingerprint is the
-	 * sorted variant (ja4ns), stable even when the client shuffles the order
-	 * of its extensions; failing that, JA3 --- */
-	if (req->has_tls_ver) {
-		struct bg_ja4_in j4 = {
-			.hello_ver = req->tls_ver, .neg_proto = req->tls_proto,
-			.has_versions = req->has_versions, .versions = req->versions,
-			.ciphers = req->ciphers, .exts = req->exts, .alpn = req->alpn,
-			.has_sigalgs = req->has_sigalgs, .sigalgs = req->sigalgs,
-		};
-
-		if (bg_ja3(eng->md, req->tls_ver, req->ciphers, req->exts, req->groups, req->ecfmt, v->ja3) != 0)
-			v->ja3[0] = '\0';
-		if (bg_ja4(eng->md, &j4, v->fp) != 0)
-			memcpy(v->fp, v->ja3, sizeof(v->ja3));
-	}
+	fingerprints(eng, req, v->fp, v->ja3);
 	if (v->fp[0] == '\0') {
 		eng->stats.fp_invalid++;
 	} else {
