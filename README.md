@@ -17,8 +17,10 @@ Dependencies: libc, libm, libcrypto (OpenSSL ≥ 3.0, `libssl-dev` headers), gcc
 ```sh
 make            # ./botguard binary (-Wall -Wextra -Werror, PIE, RELRO, stack protector)
 make test       # unit tests, deterministic fuzz of the decoder, pipelining test, under ASan/UBSan
-./botguard -l 127.0.0.1 -p 12345 -c bench/botguard.conf [-d]
+./botguard -l 127.0.0.1 -p 12345 -c bench/botguard.conf
 ```
+
+Add `-d` to get one log line per scored request on stderr.
 
 Signals: `SIGHUP` reloads the configuration, `SIGUSR1` writes the internal
 counters to stderr (including frame processing time), `SIGTERM` shuts down
@@ -331,7 +333,7 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (373 checks, 300,000 mutated frames, and a burst of 200
+- `make test` (409 checks, 300,000 mutated frames, and a burst of 200
   pipelined frames sent to the instrumented binary): no report, on the host
   (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
   because the ASan runtime of gcc 12 (bookworm) fails at start-up, at random,
@@ -382,7 +384,8 @@ Not done (see `SPECIFICATION.md`):
 - Changing `window_secs` at runtime resets the counters.
 - `report-response` adds a second SPOE exchange on the response path.
 - The agent listens in clear text, without authentication: bind it to
-  127.0.0.1 or to a local socket. A connection that is open but silent takes
+  127.0.0.1 (the default; only IPv4 TCP listeners are supported, not Unix
+  sockets). A connection that is open but silent takes
   up one of the 128 slots (no idle timeout on the agent side).
 - **In the bench, the agent is not supervised**: the `botguard-agent`
   container only runs `sleep infinity`, and it is `bench.py` that starts the
@@ -410,7 +413,8 @@ at <https://github.com/haproxy/spoa-example> (commit used:
 | everything else (`src/`, `tests/`, `bench/`) | written for this project | GPL v2 or later (provisional) |
 
 Changes to the reused headers (marked `botguard:`): bound on the shift and
-overflow check in `decode_varint`, length comparisons without out-of-buffer pointer arithmetic,
+overflow check in `decode_varint`, rejection of a UINT32 that does not fit in
+32 bits, length comparisons without out-of-buffer pointer arithmetic,
 removal of two unused encoders, local includes. Not taken from `spoa.c`:
 libevent, threads, asynchronous mode, fragmentation; added: check of the
 minimum length of a frame and exact comparison of key names.

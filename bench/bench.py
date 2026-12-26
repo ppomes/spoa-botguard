@@ -86,14 +86,22 @@ def agent_restart(conf="botguard.conf"):
 
 
 def agent_stats():
-    """Asks for the internal counters (SIGUSR1) and returns the last two 'stats' lines."""
+    """Asks for the internal counters (SIGUSR1) and returns the 'stats' lines of
+    that dump: the counters, then the timings if the agent has any sample."""
     before = agent_log().count("stats conns=")
     agent_signal("USR1")
+    dump = []
     for _ in range(100):
-        if agent_log().count("stats conns=") > before:
-            break
+        lines = [l for l in agent_log().splitlines() if l.startswith("stats ")]
+        starts = [i for i, l in enumerate(lines) if l.startswith("stats conns=")]
+        if len(starts) > before:
+            # only the lines written after the counters of this dump: an
+            # earlier dump left in the log must not be mixed with it
+            dump = lines[starts[before]:starts[before] + 2]
+            if len(dump) == 2:
+                break
         time.sleep(0.05)
-    return [l for l in agent_log().splitlines() if l.startswith("stats ")][-2:]
+    return dump
 
 
 # --------------------------------------------------------------- client ----
@@ -487,13 +495,15 @@ def scenario_browsers():
     here = os.path.dirname(os.path.abspath(__file__))
     shim = subprocess.Popen([sys.executable, os.path.join(here, "proxyshim.py"), f"{HOST}:{args.port}"]
                             + nav_shim_specs())
-    sniffer = Sniffer(SNIFF_PORT)
-    sniffer.start()
-    time.sleep(0.5)
+    sniffer = None
     out = {"browsers": [], "notes": []}
     chrome = {"channel": os.environ.get("CHROME_CHANNEL", "chrome")}
     origin = lambda port: f"https://botguard.test:{port}"
     try:
+        # inside the try: if the sniffer cannot bind, the shim is still stopped
+        sniffer = Sniffer(SNIFF_PORT)
+        sniffer.start()
+        time.sleep(0.5)
         # --- n1: 12 fresh connections per browser, each browser from its own address ---
         agent_restart()
         families = [("Google Chrome (headless)", chrome, NAV_PORTS["chrome"])]
@@ -565,7 +575,13 @@ def scenario_browsers():
         return out
     finally:
         shim.terminate()
-        sniffer.srv.close()
+        try:
+            shim.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            shim.kill()
+            shim.wait()
+        if sniffer is not None:
+            sniffer.srv.close()
 
 
 def render_browsers(nav):
