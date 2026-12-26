@@ -4,7 +4,7 @@
 #
 #   bench/run.sh          normal binary (latency figures are meaningful)
 #   bench/run.sh asan     ASan/UBSan binary (memory checking, latency figures not meaningful)
-#   KEEP=1 bench/run.sh   leaves the containers running at the end
+#   KEEP=1 bench/run.sh   leaves the containers running at the end, agent included
 set -eu
 
 MODE="${1:-normal}"
@@ -33,6 +33,10 @@ mkdir -p "$HERE/out" "$HERE/certs"
 # One run at a time: the containers, the network and the port have fixed names,
 # so a second run would remove the first one's containers and each driver would
 # then signal the other's agent. The lock is released when this shell exits.
+if ! command -v flock >/dev/null 2>&1; then
+    echo "flock not found (it comes with util-linux)" >&2
+    exit 1
+fi
 exec 9>"$HERE/out/.lock"
 if ! flock -n 9; then
     echo "another bench run is in progress (lock: $HERE/out/.lock)" >&2

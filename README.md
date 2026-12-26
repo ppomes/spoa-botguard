@@ -28,8 +28,9 @@ cleanly.
 
 ## Running the bench
 
-Prerequisites: docker, python3, curl, openssl. Everything is local; the only
-"client" addresses are documentation addresses announced through PROXY v1.
+Prerequisites: docker, python3, curl, openssl, flock (util-linux). Everything
+is local; the only "client" addresses are documentation addresses announced
+through PROXY v1.
 
 ```sh
 bench/run.sh          # normal binary; results in bench/out/results-normal.md

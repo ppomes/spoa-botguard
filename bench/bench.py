@@ -80,6 +80,15 @@ def agent_stop():
     raise RuntimeError("the agent did not stop")
 
 
+def agent_leave_running():
+    """KEEP=1: the stack outlives this driver, so it must still score. The run
+    ends with the agent stopped, and a failure may leave it frozen: resume it
+    if it is there, start it otherwise."""
+    alive = sh(["docker", "exec", AGENT, "sh", "-c", "kill -CONT $(cat /tmp/bg.pid)"], check=False)
+    if alive.returncode != 0:
+        agent_start()
+
+
 def agent_restart(conf="botguard.conf"):
     agent_stop()
     agent_start(conf)
@@ -835,6 +844,11 @@ def main():
         return 1 if bad else 0
     finally:
         shim.terminate()
+        if os.environ.get("KEEP") == "1":
+            try:
+                agent_leave_running()
+            except Exception as e:
+                print(f"KEEP=1: the agent of the kept stack is NOT running: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":
