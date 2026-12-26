@@ -5,3 +5,4 @@
 /bench/out/
 /bench/certs/
 __pycache__/
+/tests/test_pipeline
