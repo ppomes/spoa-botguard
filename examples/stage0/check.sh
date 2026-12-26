@@ -13,12 +13,17 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 PORT=18444
 AGENT=botguard-stage0-agent
 HAPROXY=botguard-stage0-haproxy
-TMP="$(mktemp -d)"
+TMP=""
 
+# Runs on every exit, a failed set-up included: the exit status is preserved.
 cleanup() {
     docker rm -f "$HAPROXY" "$AGENT" >/dev/null 2>&1 || true
-    rm -rf "$TMP"
+    [ -z "$TMP" ] || rm -rf "$TMP"
 }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+TMP="$(mktemp -d)"
 
 fail() {
     echo "FAIL: $*" >&2
@@ -39,9 +44,6 @@ chmod 644 "$TMP/site.pem"
 docker build -q -t botguard-agent -f "$ROOT/bench/Dockerfile.agent" "$ROOT" >/dev/null
 
 docker rm -f "$HAPROXY" "$AGENT" >/dev/null 2>&1 || true
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 # The example reaches the agent on 127.0.0.1: HAProxy joins the agent's
 # network namespace, which also owns the published port.
