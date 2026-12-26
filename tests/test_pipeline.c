@@ -21,6 +21,7 @@
 #include "frames.h"
 
 #define BURST 200
+#define FLOODERS 4
 
 static pid_t agent = -1;
 static char agent_log[] = "/tmp/botguard-pipeline-XXXXXX"; /* stderr of the agent */
@@ -49,19 +50,36 @@ static void drop_agent_log(void)
 	}
 }
 
-/* Stops the agent and reaps it. Returns 0 if it exited cleanly with status 0:
- * a sanitizer report at shutdown makes the instrumented binary exit non-zero. */
-static int stop_agent(void)
+/* Waits up to <ms> for the agent to exit. If it does not, kills it, so that
+ * the test never hangs on an agent that ignores SIGTERM. Returns 0 if the
+ * agent exited by itself with status 0: a sanitizer report at shutdown makes
+ * the instrumented binary exit non-zero. */
+static int reap_agent(int ms)
 {
 	int status = 0;
 
 	if (agent <= 0)
 		return -1;
-	kill(agent, SIGTERM);
-	if (waitpid(agent, &status, 0) != agent)
-		status = -1;
+	for (; ms > 0; ms -= 10) {
+		if (waitpid(agent, &status, WNOHANG) == agent) {
+			agent = -1;
+			return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+		}
+		usleep(10000);
+	}
+	kill(agent, SIGKILL);
+	waitpid(agent, NULL, 0);
 	agent = -1;
-	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+	return -1;
+}
+
+/* Stops the agent and reaps it; same result as reap_agent(). */
+static int stop_agent(void)
+{
+	if (agent <= 0)
+		return -1;
+	kill(agent, SIGTERM);
+	return reap_agent(2000);
 }
 
 static int fail(const char *msg)
@@ -83,13 +101,15 @@ static size_t put_frame(char *dst, const struct fb *f)
 }
 
 /* Child process: floods the agent with NOTIFY frames for a few seconds, so
- * that its event loop always finds a descriptor ready. */
-static void flood(const struct sockaddr_in *sa)
+ * that its event loop always finds a descriptor ready. Writes one byte to
+ * <ready_fd> once the agent has started answering its frames. */
+static void flood(const struct sockaddr_in *sa, int ready_fd)
 {
 	static char burst[4 + BG_MAX_FRAME], sink[1u << 16];
 	struct fb f;
 	size_t len;
 	time_t end = time(NULL) + 8;
+	bool announced = false;
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
 
 	if (fd < 0 || connect(fd, (const struct sockaddr *)sa, sizeof(*sa)) != 0)
@@ -107,8 +127,13 @@ static void flood(const struct sockaddr_in *sa)
 	while (time(NULL) < end) {
 		if (send(fd, burst, len, MSG_NOSIGNAL) <= 0)
 			break; /* the agent is gone */
-		while (recv(fd, sink, sizeof(sink), MSG_DONTWAIT) > 0)
-			;
+		while (recv(fd, sink, sizeof(sink), MSG_DONTWAIT) > 0) {
+			if (!announced) {
+				announced = true;
+				if (write(ready_fd, "r", 1) != 1)
+					_exit(1);
+			}
+		}
 	}
 	_exit(0);
 }
@@ -118,25 +143,48 @@ static void flood(const struct sockaddr_in *sa)
  * Returns 0 if the agent exited cleanly in time. */
 static int stop_under_flood(const struct sockaddr_in *sa)
 {
-	pid_t kids[4];
-	int status = 0, ret = -1;
+	pid_t kids[FLOODERS];
+	int ready[2], nready = 0, ret = -1;
+	bool load_ok = true;
+	char c;
 
-	for (int i = 0; i < 4; i++) {
+	if (pipe(ready) != 0)
+		return -1;
+	for (int i = 0; i < FLOODERS; i++) {
 		kids[i] = fork();
-		if (kids[i] == 0)
-			flood(sa);
-	}
-	usleep(500000);
-	kill(agent, SIGTERM);
-	for (int ms = 0; ms < 2000; ms += 10) {
-		if (waitpid(agent, &status, WNOHANG) == agent) {
-			agent = -1;
-			ret = WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
-			break;
+		if (kids[i] == 0) {
+			close(ready[0]);
+			flood(sa, ready[1]);
 		}
-		usleep(10000);
+		if (kids[i] < 0)
+			load_ok = false;
 	}
-	for (int i = 0; i < 4; i++) {
+	close(ready[1]);
+	/* every worker must be exchanging frames with the agent... */
+	while (load_ok && nready < FLOODERS) {
+		struct pollfd pfd = { ready[0], POLLIN, 0 };
+
+		if (poll(&pfd, 1, 3000) <= 0 || read(ready[0], &c, 1) != 1)
+			load_ok = false;
+		else
+			nready++;
+	}
+	close(ready[0]);
+	usleep(300000);
+	/* ... and still be at it when the signal is sent */
+	for (int i = 0; load_ok && i < FLOODERS; i++) {
+		if (waitpid(kids[i], NULL, WNOHANG) != 0) {
+			kids[i] = -1;
+			load_ok = false;
+		}
+	}
+	if (!load_ok)
+		fprintf(stderr, "the flood could not be set up: the signal test would prove nothing\n");
+	else {
+		kill(agent, SIGTERM);
+		ret = reap_agent(2000);
+	}
+	for (int i = 0; i < FLOODERS; i++) {
 		if (kids[i] > 0) {
 			kill(kids[i], SIGKILL);
 			waitpid(kids[i], NULL, 0);
@@ -246,7 +294,7 @@ int main(int argc, char **argv)
 		return fail("missing replies");
 	}
 	if (stop_under_flood(&sa) != 0)
-		return fail("SIGTERM under a flood of frames did not stop the agent cleanly within 2 s");
+		return fail("no flood, or SIGTERM under the flood did not stop the agent cleanly within 2 s");
 	drop_agent_log();
 	printf("pipeline: %u NOTIFY in one burst, %u ACK; SIGTERM handled under flood\n", BURST, acks);
 	return 0;

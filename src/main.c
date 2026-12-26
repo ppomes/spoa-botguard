@@ -334,7 +334,7 @@ static int mint(const struct bg_config *cfg, const char *fp, const char *ttl)
 int main(int argc, char **argv)
 {
 	const char *addr = "127.0.0.1", *conf = NULL, *mint_fp = NULL;
-	struct epoll_event evs[64], ev;
+	struct epoll_event evs[64], ev, evsig;
 	struct bg_config cfg;
 	struct bg_engine *eng;
 	sigset_t blocked;
@@ -404,10 +404,19 @@ int main(int argc, char **argv)
 	}
 	ev.events = EPOLLIN;
 	ev.data.ptr = NULL; /* NULL = listening socket */
-	epoll_ctl(epfd, EPOLL_CTL_ADD, lfd, &ev);
-	ev.events = EPOLLIN;
-	ev.data.ptr = &sigfd; /* only there to wake the loop up */
-	epoll_ctl(epfd, EPOLL_CTL_ADD, sigfd, &ev);
+	evsig.events = EPOLLIN;
+	evsig.data.ptr = &sigfd; /* only there to wake the loop up */
+	/* Without the listener nothing is served; without the signalfd the
+	 * blocked signals would never be seen while the loop is idle. */
+	if (epoll_ctl(epfd, EPOLL_CTL_ADD, lfd, &ev) != 0 ||
+	    epoll_ctl(epfd, EPOLL_CTL_ADD, sigfd, &evsig) != 0) {
+		fprintf(stderr, "cannot register the listener or the signals: %s\n", strerror(errno));
+		close(lfd);
+		close(sigfd);
+		close(epfd);
+		bg_engine_free(eng);
+		return 1;
+	}
 	fprintf(stderr, "botguard listening on %s:%d (window %us)\n", addr, port, cfg.window_secs);
 
 	while (!got_term) {
