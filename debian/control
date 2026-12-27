@@ -1,0 +1,29 @@
+Source: spoa-botguard
+Section: net
+Priority: optional
+Maintainer: spoa-botguard maintainers <ppomes@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), dh-sequence-installsysusers, libssl-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/ppomes/spoa-botguard
+Vcs-Git: https://github.com/ppomes/spoa-botguard.git
+Vcs-Browser: https://github.com/ppomes/spoa-botguard
+
+Package: spoa-botguard
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Recommends: python3
+Suggests: haproxy (>= 2.8)
+Description: SPOE agent for HAProxy that scores sensitive requests
+ spoa-botguard listens for SPOE messages from HAProxy and returns, for each
+ request HAProxy asks about, a score and the reason for it. The score is built
+ from the TLS fingerprint of the client, counters kept over a sliding window
+ (addresses per fingerprint, failures, actions per key) and a signed token
+ that a browser obtains against a proof of work.
+ .
+ The agent only observes and scores: what to do with a score (log it, mark
+ the request, refuse a share of them) is decided in the HAProxy configuration.
+ Example configurations are installed with the documentation.
+ .
+ The package also holds a tool that replays recorded requests through the
+ same engine, and a converter from HAProxy log lines to its input format.

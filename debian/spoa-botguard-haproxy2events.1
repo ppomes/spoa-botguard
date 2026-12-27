@@ -1,0 +1,20 @@
+.TH SPOA-BOTGUARD-HAPROXY2EVENTS 1 "December 2026" "spoa-botguard" "User commands"
+.SH NAME
+spoa-botguard-haproxy2events \- convert HAProxy log lines for a replay by spoa-botguard
+.SH SYNOPSIS
+.B spoa-botguard-haproxy2events
+.RI [ options ]
+.RI [ logfile ...]
+.SH DESCRIPTION
+Reads HAProxy log lines in the format of the example configurations shipped
+with spoa-botguard and writes one event per selected request, in the format
+read by
+.BR "spoa-botguard \-r" .
+A log format of your own usually needs the script to be adapted: it is short
+and meant to be.
+.PP
+The options select the requests (method, path) and name the log fields and
+URL parameters to read; see
+.BR "spoa-botguard-haproxy2events \-\-help" .
+.SH SEE ALSO
+.BR spoa-botguard (8)

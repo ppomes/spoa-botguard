@@ -7,3 +7,10 @@
 __pycache__/
 /tests/test_pipeline
 /tests/replay/*.out
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper
+/debian/*.debhelper.log
+/debian/spoa-botguard/

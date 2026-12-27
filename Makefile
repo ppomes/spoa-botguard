@@ -1,8 +1,14 @@
 # spoa-botguard - prototype. Dependencies: libc, libm, libcrypto (OpenSSL >= 3.0).
 CC      ?= gcc
 WARN     = -std=c11 -Wall -Wextra -Werror -Wshadow -Wformat=2
-HARDEN   = -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE
+HARDEN   = -fstack-protector-strong -fPIE
 CFLAGS  ?= -O2 -g
+# _FORTIFY_SOURCE needs optimization: without it glibc warns, which -Werror may
+# turn into an error depending on the toolchain (a Debian build with
+# DEB_BUILD_OPTIONS=noopt passes -O0).
+ifeq (,$(findstring -O0,$(CFLAGS)))
+HARDEN  += -D_FORTIFY_SOURCE=2
+endif
 LIBS     = -lcrypto -lm
 SAN      = -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
@@ -12,7 +18,15 @@ HDRS     = src/bg.h src/spop/spop_functions.h src/spop/spoe_types.h src/spop/min
 all: botguard
 
 botguard: $(CORE) src/main.c $(HDRS)
-	$(CC) $(WARN) $(HARDEN) $(CFLAGS) -D_GNU_SOURCE -o $@ $(CORE) src/main.c -pie -Wl,-z,relro,-z,now $(LIBS)
+	$(CC) $(WARN) $(HARDEN) $(CFLAGS) -D_GNU_SOURCE -o $@ $(CORE) src/main.c -pie -Wl,-z,relro,-z,now $(LDFLAGS) $(LIBS)
+
+# Installed under a name that says what it is: "botguard" alone is too short
+# for a system-wide command. The Debian packaging (debian/) relies on this.
+PREFIX  ?= /usr/local
+install: botguard
+	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin
+	install -m 755 botguard $(DESTDIR)$(PREFIX)/sbin/spoa-botguard
+	install -m 755 tools/haproxy2events.py $(DESTDIR)$(PREFIX)/bin/spoa-botguard-haproxy2events
 
 # Same binary, instrumented (ASan + UBSan), to replay the bench.
 botguard-asan: $(CORE) src/main.c $(HDRS)
@@ -56,4 +70,4 @@ test-tools: botguard
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out
 
-.PHONY: all test test-tools clean
+.PHONY: all install test test-tools clean

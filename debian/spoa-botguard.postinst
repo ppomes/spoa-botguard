@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+#DEBHELPER#
+
+# The configuration holds the secret that signs the tokens: root and the
+# service only. An administrator's own choice (dpkg-statoverride) is kept.
+if [ "$1" = configure ]; then
+    conf=/etc/spoa-botguard/botguard.conf
+    if [ -f "$conf" ] && ! dpkg-statoverride --list "$conf" >/dev/null 2>&1 \
+        && getent group spoa-botguard >/dev/null; then
+        chown root:spoa-botguard "$conf"
+        chmod 0640 "$conf"
+    fi
+fi
