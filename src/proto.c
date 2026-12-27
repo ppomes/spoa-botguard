@@ -116,6 +116,14 @@ static void w_setvar_bool(struct wbuf *w, const char *name, bool val)
 	w_byte(w, SPOE_DATA_T_BOOL | (val ? SPOE_DATA_FL_TRUE : SPOE_DATA_FL_FALSE));
 }
 
+/* Writes what <call> writes if it fits, and nothing of it otherwise. */
+#define W_IF_ROOM(w, call) do {            \
+		struct wbuf saved_ = *(w);  \
+		call;                       \
+		if ((w)->err)               \
+			*(w) = saved_;      \
+	} while (0)
+
 /* Writes the length prefix and returns the total size; -1 on overflow. */
 static int w_finish(struct wbuf *w, char *out, size_t *outlen)
 {
@@ -427,19 +435,26 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			struct bg_verdict v;
 
 			bg_check_request(eng, &req, &v, mono_now, wall_now);
-			w_setvar_str(&w, "fp", v.fp);
-			w_setvar_str(&w, "ja3", v.ja3);
-			w_setvar_u32(&w, "src_ok", v.src_ok);
+			/* What HAProxy decides on comes first and must fit. */
 			w_setvar_u32(&w, "score", v.score);
 			w_setvar_str(&w, "reason", v.reason);
 			w_setvar_bool(&w, "token_ok", v.token_ok);
-			w_setvar_u32(&w, "fp_rate", v.fp_rate);
-			w_setvar_u32(&w, "fp_fails", v.fp_fails);
-			w_setvar_u32(&w, "fp_denied", v.fp_denied);
-			w_setvar_u32(&w, "fp_ips", v.fp_ips);
-			w_setvar_u32(&w, "key_a_rate", v.key_a_rate);
-			w_setvar_u32(&w, "key_a_fails", v.key_a_fails);
-			w_setvar_u32(&w, "key_b_rate", v.key_b_rate);
+			w_setvar_bool(&w, "token_worn", v.token_worn);
+			w_setvar_u32(&w, "src_ok", v.src_ok);
+			w_setvar_str(&w, "fp", v.fp);
+			w_setvar_str(&w, "ja3", v.ja3);
+			/* The counters explain the score. With the smallest frame
+			 * size a peer may negotiate (256 bytes) they do not all fit:
+			 * those that do not are left out, rather than the verdict. */
+			W_IF_ROOM(&w, w_setvar_u32(&w, "fp_rate", v.fp_rate));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "fp_fails", v.fp_fails));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "fp_denied", v.fp_denied));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "fp_ips", v.fp_ips));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "tok_rate", v.tok_rate));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "tok_ips", v.tok_ips));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "key_a_rate", v.key_a_rate));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "key_a_fails", v.key_a_fails));
+			W_IF_ROOM(&w, w_setvar_u32(&w, "key_b_rate", v.key_b_rate));
 			if (bg_debug) {
 				char ip[INET6_ADDRSTRLEN] = "-";
 
@@ -478,10 +493,12 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			/* Nothing is set when no challenge can be made (no
 			 * fingerprint, no secret): "-m found" tells in HAProxy. */
 			char challenge[BG_MAX_CHALLENGE + 1];
+			unsigned bits = bg_get_challenge(eng, &req, challenge, mono_now, wall_now);
 
-			bg_get_challenge(eng, &req, challenge, wall_now);
-			if (challenge[0])
+			if (challenge[0]) {
 				w_setvar_str(&w, "challenge", challenge);
+				w_setvar_u32(&w, "pow_bits", bits);
+			}
 			if (bg_debug)
 				fprintf(stderr, "get-challenge %s\n", challenge[0] ? "made" : "none");
 		} else if (kind == 5) {

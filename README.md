@@ -88,7 +88,10 @@ client --PROXY v1 + TLS--> HAProxy 2.8 --SPOP/TCP--> botguard
 - Variables returned (transaction scope, `bg` prefix): `fp`, `ja3`, `score`,
   `reason`, `token_ok`, `fp_rate`, `fp_ips`, `key_a_rate`, `key_b_rate`, and
   three additions that are useful in the log: `fp_fails`, `key_a_fails`,
-  `src_ok`.
+  `src_ok`. What decides (`score`, `reason`, the token, the fingerprints)
+  comes first in the reply; with a very small negotiated frame size (HAProxy
+  allows down to 256 bytes, its default is 16 kB) the counters that do not
+  fit are left out, hence not set.
 
 ### Stage 0: observe first
 
@@ -261,9 +264,11 @@ application (the spread signal needs about 40 addresses to reach 80, and the
 count of addresses is an estimate that varies a little from run to run), the
 64 that follow are refused, the last 30 without exception. Meanwhile the client that had logged
 in before the attack is served, and so is an address of the list. A newcomer
-with the same fingerprint is **refused**: this is the limitation described in
-"What the stable fingerprint cannot tell apart", and the reason why the
-specification makes the token a prerequisite for refusing on a fingerprint.
+with the same fingerprint and no token is **refused**: this is the limitation
+described in "What the stable fingerprint cannot tell apart", and the reason
+why the specification makes the token a prerequisite for refusing on a
+fingerprint. The example therefore includes the token paths of stage 4: with
+a token, the same newcomer is served (see "A token is one client" below).
 
 The thresholds of the example (80 and 60) are placeholders. Replay your own
 logs (`botguard -r`) before choosing yours, and before raising
@@ -293,9 +298,9 @@ what access logs keep.
   cookie; the agent never talks to the client.
 - The work: find a decimal number such that
   SHA-256(`<challenge>.<number>`) starts with `pow_bits` zero bits, 2^`pow_bits`
-  digests on average. With the default of 14, `challenge.js` takes about 35 ms
-  under node on the development machine (about 140 ms at 16 bits); each bit
-  doubles it. Checking a solution costs the agent one HMAC and one SHA-256.
+  digests on average. With the default of 14, `challenge.js` takes about 32 ms
+  under node on the development machine; each bit doubles it. Checking a
+  solution costs the agent one HMAC and one SHA-256.
 - A challenge is signed with `token_secret`, lasts `challenge_ttl` seconds
   (120) and is bound to the TLS fingerprint of the client that asked for it,
   as the token is: solved by one TLS stack, it is refused from another.
@@ -308,15 +313,59 @@ what access logs keep.
 - When the agent does not answer, `/.bg/challenge` and `/.bg/token` answer
   503 and the site is served as before.
 
-What this does **not** do yet, and that matters before giving the token any
-weight:
+#### A token is one client, and its price follows what it buys
 
-- **A token is not counted.** One client that did the work once can hand its
-  token to every machine that shares its TLS stack, for 7 days. The nonce is
-  there so that requests can be counted per token, and a token seen from many
-  addresses treated as one client; that counter does not exist yet.
-- The work is cheap for a native program (a fraction of a millisecond): it
-  filters out clients that run no script, it does not price out an attacker.
+A token exempts its holder from the spread signal. Left at that, an attacker
+would get one and hand it to all its machines, or make a new one for every
+request. Two things stand in the way:
+
+- **Each token is counted**, by its nonce: scored requests (`bg.tok_rate`) and
+  distinct addresses (`bg.tok_ips`) over the window. Beyond `token_rate_max`
+  (60) or `token_ips_max` (4, to leave room for a phone that changes network;
+  at most 3,000, as the count of addresses is an estimate that saturates
+  near 3,200),
+  the token is **worn** (`bg.token_worn`): still valid, but it no longer
+  exempts, and it adds `w_token_worn` points (0 by default) with the reason
+  `token_worn`. Only a valid token gets an entry in the table (8,192 tokens,
+  about 3.8 MB), so each entry cost a proof of work.
+- **The work asked for a token rises while it is worth something.** In quiet
+  times a challenge is of `pow_bits` (14). While the spread signal points at a
+  fingerprint (mostly failing, from many addresses), the challenges handed to
+  that fingerprint go up to `pow_bits_max` (20), along the same ramp as the
+  signal. Other fingerprints keep the plain difficulty, and so does everyone
+  once the window has passed. `bg.pow_bits` gives the difficulty of a
+  challenge, for the log.
+
+`examples/stage3/check.sh` plays it against HAProxy 2.8: 14 bits before the
+attack and 20 during it; the newcomer who was refused is served once they hold
+a token; that same token, presented from ten more addresses, is accepted from
+the first three and refused from the others (the count of addresses is an
+estimate: now and then one more gets through).
+
+What it costs, measured on the development machine (one core):
+
+| Difficulty | `challenge.js` under node | Plain C loop with OpenSSL (0.8 million digests/s) |
+|---|---|---|
+| 14 bits (16,384 digests on average) | 32 ms | 20 ms |
+| 20 bits (1,048,576 digests on average) | 2.1 s | 1.3 s |
+
+So, during an attack, each token costs the attacker about a second of one
+core, and is good for 4 addresses and 60 requests per window. That is a
+price, not a wall: an optimised program would be several times faster than
+the plain loop, and a patient attacker can pay. It turns "free" into "one
+core-second per 4 addresses", and it makes the legitimate newcomer wait about
+two seconds, once, only while their own fingerprint is under attack.
+
+What this still does **not** do:
+
+- The limits are per window. A token used slowly, under 60 requests and 4
+  addresses per 5 minutes, is never worn; the rules keyed on the target
+  (`key_a`, `key_b`) are what catches a slow attack.
+- The price rises only while the spread signal sees the attack. An attacker
+  who collects tokens beforehand, in quiet times, pays 14 bits for each; they
+  are still limited to 4 addresses and 60 requests per window each.
+- Nothing has been measured on real traffic: `token_rate_max`,
+  `token_ips_max` and `pow_bits_max` are first guesses.
 - TLS session resumption gives the same browser a second fingerprint (see the
   known limitations), hence a token that does not verify on resumed
   connections.
@@ -383,6 +432,7 @@ upwards, and a linear share in between. Weights and thresholds:
 | Failures on a key_a | `key_a_fail` | 40 | ramp from 5 to 20 failures over the window |
 | Actions on a key_b | `key_b_rate` | 80 | ramp from 5 to 20 requests over the window |
 | No valid token | `no_token` | 0 | disabled (observe only): `token_ok` is returned but carries no weight; with a weight, applies unless HAProxy sent `token_required` false |
+| Worn token | `token_worn` | 0 | a valid token seen in more than 60 scored requests or from more than 4 addresses over the window; whatever the weight, it no longer exempts from the spread signal |
 
 Sliding window of 300 s, split into 6 slots. Failures arrive through
 `report-response`: the score of a request reflects the failures of the
@@ -584,7 +634,7 @@ by `examples/stage4/check.sh`, not by the bench.
 
 ### ASan / UBSan
 
-- `make test` (1,355 checks, 300,000 mutated frames, a burst of 200
+- `make test` (1,405 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host
@@ -607,7 +657,8 @@ replay of recorded requests with a converter from HAProxy logs, token
 expected per request and outcome announced by the application (stage 2),
 token issuance against a proof of work, with its HAProxy configuration and
 browser script (stage 4), report of refused requests and an example of
-gradual, per-path refusal in HAProxy (stage 3).
+gradual, per-path refusal in HAProxy (stage 3), counters per token and a
+proof of work that gets harder for a fingerprint under attack.
 
 Not done (see `SPECIFICATION.md`):
 
@@ -615,8 +666,7 @@ Not done (see `SPECIFICATION.md`):
   against HAProxy ≥ 3.2;
 - browser profile table (signal 2 is limited to "claims to be a browser but no
   HTTP/2"); `hdr_names` is received but **not used**;
-- signal 5 (sequences / enumeration); counters per token (a shared token is
-  not detected);
+- signal 5 (sequences / enumeration);
 - Unix socket (TCP only), syslog (stderr only), exposing the counters on a
   socket (signal only);
 - coverage-guided fuzzing (AFL/libFuzzer): only a fixed-seed mutation fuzz is

@@ -68,7 +68,7 @@ int main(int argc, char **argv)
 
 		easy.pow_bits = 0;
 		bg_fingerprint(e, &rq, fp, ja3);
-		if (bg_challenge_make(&easy, fp, 1000, nonce, challenge, sizeof(challenge)) < 0)
+		if (bg_challenge_make(&easy, fp, 1000, 0, nonce, challenge, sizeof(challenge)) < 0)
 			return 1;
 		fb_init(&seeds[6], SPOE_FRM_T_HAPROXY_NOTIFY, 9, 1);
 		fb_msg(&seeds[6], "issue-token", 9);

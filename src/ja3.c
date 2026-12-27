@@ -170,6 +170,12 @@ int bg_token_mint(const struct bg_config *cfg, const char *fp, uint64_t expires,
 bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
                      const char *fp, uint64_t wall_now)
 {
+	return bg_token_check(cfg, token, fp, wall_now, NULL);
+}
+
+bool bg_token_check(const struct bg_config *cfg, struct bg_str token,
+                    const char *fp, uint64_t wall_now, struct bg_str *nonce)
+{
 	char sig[TOKEN_SIG_HEX + 1], link[TOKEN_LINK_HEX + 1];
 	size_t dots[4], ndots = 0, body_len;
 	uint64_t exp = 0;
@@ -211,7 +217,11 @@ bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
 	/* link to the client's TLS fingerprint */
 	if (dots[3] - dots[2] - 1 != TOKEN_LINK_HEX || token_link(fp, link) != 0)
 		return false;
-	return CRYPTO_memcmp(link, token.p + dots[2] + 1, TOKEN_LINK_HEX) == 0;
+	if (CRYPTO_memcmp(link, token.p + dots[2] + 1, TOKEN_LINK_HEX) != 0)
+		return false;
+	if (nonce)
+		*nonce = (struct bg_str){ token.p + dots[1] + 1, dots[2] - dots[1] - 1 };
+	return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -220,16 +230,16 @@ bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
 #define CHALLENGE_NONCE_HEX 16
 
 int bg_challenge_make(const struct bg_config *cfg, const char *fp, uint64_t wall_now,
-                      const unsigned char nonce[8], char *out, size_t outlen)
+                      unsigned bits, const unsigned char nonce[8], char *out, size_t outlen)
 {
 	char link[TOKEN_LINK_HEX + 1], sig[TOKEN_SIG_HEX + 1], nonce_hex[CHALLENGE_NONCE_HEX + 1];
 	int n;
 
-	if (cfg->token_secret_len == 0 || fp[0] == '\0' || token_link(fp, link) != 0)
+	if (cfg->token_secret_len == 0 || fp[0] == '\0' || bits > 32 || token_link(fp, link) != 0)
 		return -1;
 	to_hex(nonce, 8, nonce_hex);
 	n = snprintf(out, outlen, "c1.%llu.%s.%u.%s", (unsigned long long)(wall_now + cfg->challenge_ttl),
-	             nonce_hex, cfg->pow_bits, link);
+	             nonce_hex, bits, link);
 	if (n < 0 || (size_t)n + 1 + TOKEN_SIG_HEX + 1 > outlen)
 		return -1;
 	if (token_sign(cfg, out, (size_t)n, sig) != 0)

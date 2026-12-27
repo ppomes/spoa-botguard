@@ -144,8 +144,12 @@ recompiling. This is the part that ages fastest.
 - Issuance as built: the challenge is itself signed and bound to the fingerprint
   (`c1.expiry.nonce.bits.binding.signature`), so the agent stores nothing; the work is
   a SHA-256 of the challenge and a counter starting with `bits` zero bits; the token
-  takes the nonce of the challenge. Still missing: counting per token, without which
-  a token handed around is not seen.
+  takes the nonce of the challenge.
+- Added after the first tests of issuance, because a token that exempts is worth
+  sharing or mass-producing: each token is counted (requests and distinct addresses
+  over the window) and stops exempting beyond the limits of one client; and the
+  difficulty of a challenge rises, for a fingerprint that the spread signal is pointing
+  at, along the ramp of that signal.
 
 A point of attention measured in production: on a back office, between a third and
 half of legitimate users had not reloaded the page for hours. Requiring the token

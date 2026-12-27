@@ -10,7 +10,8 @@
 # with the PROXY protocol, which is why this script runs the example with
 # "accept-proxy" added to its bind line: do not do that on a public listener.
 #
-# Prerequisites: docker, curl >= 8.2 (--haproxy-clientip), openssl.
+# Prerequisites: docker, curl >= 8.2 (--haproxy-clientip), openssl, and node
+# or python3 to solve a challenge.
 # Everything is local.
 set -eu
 
@@ -40,6 +41,27 @@ fail() {
     exit 1
 }
 
+# Answer to a challenge: with the script the browsers run, when node is there.
+if command -v node >/dev/null 2>&1; then
+    solve() {
+        node -e 'console.log(require(process.argv[1]).solve(process.argv[2]))' "$HERE/../stage4/challenge.js" "$1"
+    }
+elif command -v python3 >/dev/null 2>&1; then
+    solve() {
+        python3 -c '
+import hashlib, sys
+c = sys.argv[1]
+bits = int(c.split(".")[3])
+n = 0
+while int.from_bytes(hashlib.sha256(f"{c}.{n}".encode()).digest()[:4], "big") >> (32 - bits) if bits else False:
+    n += 1
+print(n)' "$1"
+    }
+else
+    echo "neither node nor python3: cannot solve a challenge" >&2
+    exit 2
+fi
+
 curl --help all | grep -q -- --haproxy-clientip || { echo "curl >= 8.2 is needed (--haproxy-clientip)" >&2; exit 2; }
 
 # Throwaway certificate, readable by the HAProxy container user.
@@ -68,6 +90,7 @@ start() {
         -v "$TMP/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
         -v "$HERE/spoe-stage3.conf:/etc/haproxy/spoe-stage3.conf:ro" \
         -v "$HERE/never-block.lst:/etc/haproxy/never-block.lst:ro" \
+        -v "$HERE/../stage4/challenge.js:/etc/haproxy/challenge.js:ro" \
         -v "$TMP/site.pem:/etc/haproxy/site.pem:ro" \
         haproxy:2.8 >/dev/null
     i=0
@@ -97,6 +120,11 @@ logged() { docker logs "$HAPROXY" 2>&1 | grep -c "$1" || true; }
 # ------------------------------------------------------------- shadow ----
 start ""
 [ "$(post 192.0.2.10 "/api/login?user=alice")" = 200 ] || fail "shadow: the legitimate login should be served"
+quiet=$(curl -sk --haproxy-clientip 192.0.2.77 "$URL/.bg/challenge")
+case "$quiet" in
+c1.*.*.14.*.*) ;;
+*) fail "in quiet times a challenge should be of 14 bits: '$quiet'" ;;
+esac
 attack 80 > "$TMP/shadow"
 [ "$(count 401 "$TMP/shadow")" = 80 ] || fail "shadow: every request should reach the application: $(sort "$TMP/shadow" | uniq -c | tr '\n' ' ')"
 sleep 0.3
@@ -125,7 +153,38 @@ established=$(post 192.0.2.10 "/api/login?user=alice")
 partner=$(post 198.51.100.250 "/api/login?user=partner&result=401")
 [ "$partner" = 401 ] || fail "an address of never-block.lst should reach the application, got $partner"
 newcomer=$(post 192.0.2.77 "/api/login?user=bob")
-[ "$newcomer" = 429 ] || fail "expected the known limitation (a newcomer with the attacker's fingerprint is refused), got $newcomer"
+[ "$newcomer" = 429 ] || fail "a newcomer with the attacker's fingerprint and no token should be refused, got $newcomer"
+
+# The way out for the newcomer: a token. During the attack it costs more.
+challenge=$(curl -sk --haproxy-clientip 192.0.2.77 "$URL/.bg/challenge")
+case "$challenge" in
+c1.*.*.20.*.*) ;;
+*) fail "during the attack a challenge should be of 20 bits: '$challenge'" ;;
+esac
+t0=$(date +%s)
+solution=$(solve "$challenge")
+work=$(( $(date +%s) - t0 ))
+: > "$TMP/jar"
+code=$(curl -sk -X POST --haproxy-clientip 192.0.2.77 -c "$TMP/jar" -o /dev/null -w '%{http_code}' \
+    -H "X-BG-Challenge: $challenge" -H "X-BG-Solution: $solution" "$URL/.bg/token")
+[ "$code" = 200 ] || fail "the solved challenge should give a token, got $code"
+with_token=$(curl -sk -X POST --haproxy-clientip 192.0.2.77 -b "$TMP/jar" -o /dev/null -w '%{http_code}' "$URL/api/login?user=bob")
+[ "$with_token" = 200 ] || fail "the newcomer with a token should be served, got $with_token"
+
+# The same token handed around: three more addresses are tolerated, then it
+# is worn and its bearers are scored like the rest of the fingerprint.
+: > "$TMP/shared"
+n=101
+while [ "$n" -le 110 ]; do
+    curl -sk -X POST --haproxy-clientip "198.51.100.$n" -b "$TMP/jar" -o /dev/null -w '%{http_code}\n' \
+        "$URL/api/login?user=user1&result=401" >> "$TMP/shared"
+    n=$((n + 1))
+done
+[ "$(head -3 "$TMP/shared" | tr '\n' ' ')" = "401 401 401 " ] \
+    || fail "a token seen from 4 addresses should still exempt: $(tr '\n' ' ' < "$TMP/shared")"
+# the count of addresses is an estimate: the 5th may now and then pass for a 4th
+[ "$(tail -5 "$TMP/shared" | grep -c '^429$')" = 5 ] \
+    || fail "a token seen from more than 4 addresses should stop exempting: $(tr '\n' ' ' < "$TMP/shared")"
 other_path=$(post 192.0.2.78 "/catalog")
 [ "$other_path" = 200 ] || fail "a path that is not scored should be served, got $other_path"
 
@@ -133,13 +192,17 @@ sleep 0.3
 docker kill -s USR1 "$AGENT" >/dev/null
 sleep 0.3
 denied=$(docker logs "$AGENT" 2>&1 | sed -n 's/.* denied=\([0-9]*\).*/\1/p' | tail -1)
-[ "$denied" = "$((refused + 1))" ] || fail "the agent should have been told of $((refused + 1)) refused requests, says $denied"
+in_log=$(logged ' bg_deny=1 ')
+# the refusals of the attack, of the newcomer without a token, of the shared token
+shared_refused=$(grep -c '^429$' "$TMP/shared")
+[ "$denied" = "$in_log" ] && [ "$denied" -ge "$((refused + 1 + shared_refused))" ] \
+    || fail "the agent should have been told of the $in_log refused requests of the log, says $denied"
 docker logs "$HAPROXY" 2>&1 | grep -q 'user=partner.* bg_flag=login bg_deny=- ' \
     || fail "the never-block address should be marked and not refused in the log"
 
-echo "--- HAProxy log: last passed, first refused, the established client, the partner, the newcomer ---"
+echo "--- HAProxy log: last passed, first refused, the established client, the partner, the newcomer without then with a token ---"
 docker logs "$HAPROXY" 2>&1 | grep ' bg_score=' | grep -B1 -m1 ' bg_deny=1 ' | cut -c1-175
-docker logs "$HAPROXY" 2>&1 | grep -E 'user=(alice|partner|bob)' | tail -3 | cut -c1-175
+docker logs "$HAPROXY" 2>&1 | grep -E 'user=(alice|partner|bob)' | tail -4 | cut -c1-175
 
 # --- agent frozen: no score, hence nothing refused ---
 docker exec "$AGENT" sh -c 'kill -STOP $(pidof botguard)'
@@ -148,4 +211,5 @@ docker exec "$AGENT" sh -c 'kill -CONT $(pidof botguard)'
 [ "$frozen" = 401 ] || fail "agent frozen: the request should reach the application, got $frozen"
 
 echo "enforce 100%: 100 attack requests, $passed reached the application, $refused refused (from request $first on, and all of the last 30)"
-echo "stage 3 example: OK (shadow marks without refusing; enforcement holds; established client and never-block address served; newcomer refused, as documented; nothing refused without the agent)"
+echo "token:        14 bits in quiet times, 20 during the attack (solved in about $work s here); newcomer served with it; refused again once seen from more than 4 addresses"
+echo "stage 3 example: OK (shadow marks without refusing; enforcement holds; established client and never-block address served; newcomer refused without a token and served with one; shared token refused; nothing refused without the agent)"
