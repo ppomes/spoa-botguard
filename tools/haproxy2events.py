@@ -79,12 +79,13 @@ def parse_fields(rest):
 
 def url_param(query, name):
     """Value of parameter <name> as HAProxy's urlp(name) gives it: the first
-    occurrence, delimited by '&', ';' or '?', case-sensitive, not URL-decoded.
-    Empty if the parameter is absent or has no value."""
+    occurrence of "name=", delimited by '&', ';' or '?', case-sensitive, not
+    URL-decoded. A bare name with no '=' is skipped, as HAProxy does. Empty if
+    the parameter is absent or has an empty value."""
     for item in re.split(r"[&;?]", query):
         key, sep, value = item.partition("=")
-        if key == name:
-            return value if sep else ""
+        if key == name and sep:
+            return value
     return ""
 
 

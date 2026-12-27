@@ -46,8 +46,8 @@ test-tools: botguard
 	python3 tools/haproxy2events.py --method POST --path /api/login --path /order \
 		--key-a-param user:/api/login --key-b-param shop:/order tests/replay/haproxy.log > tests/replay/events.out
 	diff -u tests/replay/haproxy.events tests/replay/events.out
-	./botguard -r tests/replay/haproxy.events > tests/replay/report.out
-	grep -q '^replay: 7 events, 0 line(s) skipped, 0 out of order$$' tests/replay/report.out
+	./botguard -r tests/replay/haproxy.events > tests/replay/tools-report.out
+	grep -q '^replay: 8 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
 
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out
