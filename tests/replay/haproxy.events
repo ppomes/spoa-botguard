@@ -12,3 +12,4 @@ ts=1799143214.000 src=203.0.113.16 fp=abc status=200 key_b=shop42 http_ver=2.0 a
 ts=1799143215.000 src=203.0.113.17 fp=abc status=429 key_a=jack http_ver=2.0 outcome=denied alpn=h2
 ts=1799143216.000 src=203.0.113.18 fp=abc status=401 key_a=jack http_ver=2.0 alpn=h2
 ts=1799143217.000 src=203.0.113.19 fp=abc status=302 key_a=kim http_ver=2.0 outcome=other alpn=h2
+ts=1799143218.000 src=203.0.113.20 fp=abc status=200 key_a=kim http_ver=2.0 outcome=other alpn=h2

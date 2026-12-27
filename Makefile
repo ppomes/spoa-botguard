@@ -48,7 +48,8 @@ test-tools: botguard
 		--key-a-param user:/api/login --key-b-param shop:/order tests/replay/haproxy.log > tests/replay/events.out
 	diff -u tests/replay/haproxy.events tests/replay/events.out
 	./botguard -r tests/replay/haproxy.events > tests/replay/tools-report.out
-	grep -q '^replay: 14 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
+	grep -q '^replay: 15 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
+	grep -q ' 1 refused by HAProxy$$' tests/replay/tools-report.out
 	@if command -v node >/dev/null 2>&1; then node tests/challenge_js_test.js; \
 	else echo "node not found: examples/stage4/challenge.js not tested"; fi
 

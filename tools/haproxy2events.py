@@ -147,9 +147,14 @@ def convert(line, opts):
     for name, field in (("outcome", opts.outcome_field), ("alpn", opts.alpn_field),
                         ("token", opts.token_field), ("ua", opts.ua_field)):
         value = pick(field, None)
-        # a request that HAProxy refused was reported to the agent as such
-        if name == "outcome" and pick(opts.denied_field, None) == "1":
-            value = "denied"
+        # In an event file "denied" means refused by HAProxy, which the log
+        # says in a field of its own. An application that answers "denied"
+        # has answered: for the agent that outcome settles nothing.
+        if name == "outcome":
+            if pick(opts.denied_field, None) == "1":
+                value = "denied"
+            elif value == "denied":
+                value = "other"
         if value:
             event.append((name, value))
     # HAProxy logs a boolean variable as 0 or 1; anything else says nothing
