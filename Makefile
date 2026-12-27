@@ -1,8 +1,14 @@
 # spoa-botguard - prototype. Dependencies: libc, libm, libcrypto (OpenSSL >= 3.0).
 CC      ?= gcc
 WARN     = -std=c11 -Wall -Wextra -Werror -Wshadow -Wformat=2
-HARDEN   = -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE
+HARDEN   = -fstack-protector-strong -fPIE
 CFLAGS  ?= -O2 -g
+# _FORTIFY_SOURCE needs optimization: without it glibc warns, which -Werror may
+# turn into an error depending on the toolchain (a Debian build with
+# DEB_BUILD_OPTIONS=noopt passes -O0).
+ifeq (,$(findstring -O0,$(CFLAGS)))
+HARDEN  += -D_FORTIFY_SOURCE=2
+endif
 LIBS     = -lcrypto -lm
 SAN      = -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
