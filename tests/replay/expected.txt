@@ -1,6 +1,7 @@
 replay: 203 events, 2 line(s) skipped, 1 out of order
   from ts=1700000000.000 to ts=1700000334.000 (334 s), counters over a window of 300 s
-  responses: 147 failure(s) (401/403), 56 success(es) (2xx/3xx)
+  responses: 147 failure(s), 56 success(es)
+  tokens: 0 valid, 0 not valid, 203 absent
   seen: 2 fingerprint(s), 86 address(es), 51 key_a, 1 key_b
 
 score >= 50: 120 of 203 request(s) (59.11 %), first at ts=1700000161.000

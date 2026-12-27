@@ -78,6 +78,7 @@ client --TLS--> HAProxy --SPOP (local TCP or Unix socket)--> agent
 | `key_a` | chosen by the configuration | e.g. targeted account identifier |
 | `key_b` | chosen by the configuration | e.g. targeted resource (shop, product) |
 | `token` | dedicated cookie | challenge token |
+| `token_required` | boolean set by an ACL (optional) | false: this request is not expected to carry a token |
 
 HAProxy prerequisite: non-zero `tune.ssl.capture-buffer-size` (otherwise the TLS
 lists are empty). The `(1)` parameter of the `*_bin` functions strips GREASE values.
@@ -87,7 +88,9 @@ they represent. The tool thus stays independent of the protected application.
 
 A second message, `report-response`, sent on the response, carries the HTTP status
 code and the same pair of keys: it makes it possible to count **failures** (401, 403)
-and not just requests.
+and not just requests. It also accepts `outcome` (optional): what the application
+itself said of the action in a response header, `ok`, `failed`, or anything else for a
+step that settles nothing. When present it decides instead of the status (see 11.7).
 
 ## 5. Outputs (variables set by the agent)
 
@@ -395,6 +398,8 @@ threshold instead of per rule.
   application** (e.g. `X-Auth-Step: password|code|failed`), removed by HAProxy before
   the response is sent to the client, and failing that an outcome class based on
   `Location`.
+  A first version exists: `report-response` takes an `outcome` argument, `ok`,
+  `failed`, or any other value for a step that settles nothing.
 - **Section 6 (signals)**: the five hard-coded signals become the configuration
   shipped by default, written in this language. No more `w_*` weights in the file.
 - **Section 7 (token)**: confirmed by the test bench (see the pass 2 results):

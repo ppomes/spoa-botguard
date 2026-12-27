@@ -62,6 +62,7 @@ docker run -d --name botguard-agent --init --network "$NET" --ip "$AGENT_IP" \
     --user "$(id -u):$(id -g)" \
     -v "$HERE/botguard.conf:/etc/botguard/botguard.conf:ro" \
     -v "$HERE/botguard-no-exemption.conf:/etc/botguard/botguard-no-exemption.conf:ro" \
+    -v "$HERE/botguard-token.conf:/etc/botguard/botguard-token.conf:ro" \
     -v "$HERE/out:/out" \
     botguard-agent >/dev/null
 docker run -d --name botguard-haproxy --network "$NET" \

@@ -26,8 +26,9 @@ make test-tools # the log converter (needs python3)
 Add `-d` to get one log line per scored request on stderr.
 
 Signals: `SIGHUP` reloads the configuration, `SIGUSR1` writes the internal
-counters to stderr (including frame processing time), `SIGTERM` shuts down
-cleanly.
+counters to stderr (including frame processing time, and how many scored
+requests carried a valid token, one that is not valid, or none), `SIGTERM`
+shuts down cleanly.
 
 ## Running the bench
 
@@ -77,6 +78,9 @@ client --PROXY v1 + TLS--> HAProxy 2.8 --SPOP/TCP--> botguard
 - `report-response` message: HTTP status, address, fingerprint and keys. A 401
   or a 403 increments the **failures** of the fingerprint and of key_a; a
   2xx/3xx is recorded as a **success** of the (fingerprint, address) pair.
+- Two optional arguments keep the site's knowledge in the HAProxy
+  configuration (see "Stage 2" below): `token_required` on `check-request`
+  and `outcome` on `report-response`.
 - Variables returned (transaction scope, `bg` prefix): `fp`, `ja3`, `score`,
   `reason`, `token_ok`, `fp_rate`, `fp_ips`, `key_a_rate`, `key_b_rate`, and
   three additions that are useful in the log: `fp_fails`, `key_a_fails`,
@@ -128,14 +132,15 @@ tools/haproxy2events.py --method POST --path /api/login --path /order \
 For each threshold the report gives the number of requests at or above it, the
 dominant signal, the fingerprints, addresses and keys involved, and what
 matters most before blocking anything: the **successful traffic that would have
-been caught**. That is the caught requests that themselves got a 2xx/3xx, and
+been caught**. That is the caught requests that themselves succeeded (a
+2xx/3xx, or the `ok` outcome announced by the application), and
 the caught addresses and `key_a` values that have a success anywhere in the
 file. These are candidates for a false positive, not proven ones: an attacker
 who ends up guessing a password is listed too.
 
 - Event format: `key=value` pairs, `ts` (Unix time) being the only required
-  one; `src`, `fp`, `status`, `key_a`, `key_b`, `ua`, `http_ver`, `alpn`,
-  `token` are used when present. The format is described at the top of
+  one; `src`, `fp`, `status`, `outcome`, `key_a`, `key_b`, `ua`, `http_ver`,
+  `alpn`, `token`, `token_required` are used when present. The format is described at the top of
   `src/replay.c`. The fingerprint is taken as logged: no TLS field is needed.
 - `tools/haproxy2events.py` converts HAProxy logs. It is a separate script
   because the log format belongs to the site; it reads the format of
@@ -155,15 +160,54 @@ who ends up guessing a password is listed too.
   key instead of the agent's random one, so a score near a threshold can differ
   by a few points from the one the agent gave live.
 
-Checked against the bench, on two runs: of the 3,961 requests of a
-`bench/run.sh` log that went to the agent, 3,921 got a score live (the agent is
-stopped during one scenario). Converted and replayed, about 97 % of them get
-the same score (3,809 and 3,799). The others are explained by what the bench
-does and a replay does not (the agent is restarted between scenarios, which
-resets its counters) and by the hash key, which the live agent draws at random.
-Of the requests scored 50 or more live (578 and 579), all but at most one are
-also at 50 or more in the replay, and all those at 80 or more (551) are. The
-replay catches more (648 and 637), because its counters are never reset.
+Checked against the bench, on three runs: of the requests of a `bench/run.sh`
+log that went to the agent (3,961, then 3,969 once the stage 2 scenario was
+added), all but 40 got a score live (the agent is stopped during one
+scenario). Converted and replayed, about 97 % of them get the same score
+(3,809, 3,799 and 3,793). The others are explained by what the bench does and
+a replay does not (the agent is restarted between scenarios, which resets its
+counters, and two scenarios run with another configuration file) and by the
+hash key, which the live agent draws at random. Of the requests scored 50 or
+more live (578 or 579), all but at most one are also at 50 or more in the
+replay; of those at 80 or more (551), all are on two runs and all but one on
+the third, where a request scored 82 live gets 79. The replay catches more
+(637 to 654 at 50 or more), because its counters are never reset.
+
+### Stage 2: where a token is expected, and what the application says
+
+Two things only the site knows, and that HAProxy passes on as optional
+arguments (`bench/haproxy.cfg` and `bench/spoe-botguard.conf` show both):
+
+- **Which requests are expected to carry a token.** A partner calling an API
+  without a browser never will. `check-request` accepts `token_required`, a
+  boolean: when HAProxy sends false, the lack of a valid token adds nothing
+  to the score. The token is verified all the same and `token_ok` returned.
+  Absent, a token is expected. The list of paths therefore lives in an ACL,
+  next to the other path rules, and not in the agent:
+
+  ```
+  http-request set-var(txn.bg_token_req) bool(false) if is_order_path
+  # spoe-message check-request: ... token_required=var(txn.bg_token_req)
+  ```
+
+- **How the action ended.** A login form may answer with the same redirect
+  whether the password was right or wrong: the status then says nothing.
+  `report-response` accepts `outcome`, a string that the application sets in
+  a response header: `ok` counts as a success, `failed` as a failure, any
+  other value (an intermediate step, say `code`) as neither, whatever the
+  status. Absent or empty, the status decides as before. The comparison is
+  exact (lower case). HAProxy removes the header before the client sees it:
+
+  ```
+  http-response set-var(txn.bg_outcome) res.hdr(X-Auth-Outcome)
+  http-response del-header X-Auth-Outcome
+  http-response send-spoe-group botguard grp-report if ...
+  # spoe-message report-response: ... outcome=var(txn.bg_outcome)
+  ```
+
+To measure who has no token before giving the signal any weight: the three
+`token_*` counters of the agent (`SIGUSR1`), the `token_ok` variable in the
+log, and the `tokens:` line of a replay report.
 
 ### Two fingerprints: JA3 and "ja4ns" (an approximation of JA4)
 
@@ -219,7 +263,7 @@ upwards, and a linear share in between. Weights and thresholds:
 | Identity inconsistency | `ua_incoherent` | 30 | UA containing `Chrome/`, `Firefox/` or `Safari/` but HTTP/1.x or ALPN ≠ h2 |
 | Failures on a key_a | `key_a_fail` | 40 | ramp from 5 to 20 failures over the window |
 | Actions on a key_b | `key_b_rate` | 80 | ramp from 5 to 20 requests over the window |
-| No valid token | `no_token` | 0 | disabled (observe only): `token_ok` is returned but carries no weight |
+| No valid token | `no_token` | 0 | disabled (observe only): `token_ok` is returned but carries no weight; with a weight, applies unless HAProxy sent `token_required` false |
 
 Sliding window of 300 s, split into 6 slots. Failures arrive through
 `report-response`: the score of a request reflects the failures of the
@@ -420,7 +464,7 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (476 checks, 300,000 mutated frames, a burst of 200
+- `make test` (523 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host
@@ -439,7 +483,8 @@ fingerprint-address pair, distinct addresses per fingerprint, failures and
 successes through `report-response`, configurable score, HMAC token
 verification, configuration reload, internal counters, reproducible bench with
 real browsers, fingerprint-only message and HAProxy configuration for stage 0,
-replay of recorded requests with a converter from HAProxy logs.
+replay of recorded requests with a converter from HAProxy logs, token
+expected per request and outcome announced by the application (stage 2).
 
 Not done (see `SPECIFICATION.md`):
 
@@ -447,8 +492,7 @@ Not done (see `SPECIFICATION.md`):
   against HAProxy ≥ 3.2;
 - browser profile table (signal 2 is limited to "claims to be a browser but no
   HTTP/2"); `hdr_names` is received but **not used**;
-- signal 5 (sequences / enumeration); list of paths that require a token (the
-  `no_token` weight applies to every call); token issuing and proof of work;
+- signal 5 (sequences / enumeration); token issuing and proof of work;
 - Unix socket (TCP only), syslog (stderr only), exposing the counters on a
   socket (signal only);
 - coverage-guided fuzzing (AFL/libFuzzer): only a fixed-seed mutation fuzz is

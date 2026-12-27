@@ -230,6 +230,16 @@ static void fill_request(struct bg_request *req, const char *name, uint64_t nlen
 		req->has_tls_ver = arg_int(type, d, &req->tls_ver);
 		return;
 	}
+	if (name_is(name, nlen, "token_required")) {
+		int64_t n;
+
+		/* a boolean, or an integer; anything else leaves the token expected */
+		if (type == SPOE_DATA_T_BOOL)
+			req->token_optional = !d->boolean;
+		else if (type != SPOE_DATA_T_STR && arg_int(type, d, &n))
+			req->token_optional = n == 0;
+		return;
+	}
 	for (size_t i = 0; i < sizeof(strs) / sizeof(strs[0]); i++) {
 		if (name_is(name, nlen, strs[i].name)) {
 			arg_str(type, d, (struct bg_str *)((char *)req + strs[i].off));
@@ -252,6 +262,8 @@ static void fill_report(struct bg_report *rep, const char *name, uint64_t nlen,
 		arg_str(type, d, &rep->key_a);
 	else if (name_is(name, nlen, "key_b"))
 		arg_str(type, d, &rep->key_b);
+	else if (name_is(name, nlen, "outcome"))
+		arg_str(type, d, &rep->outcome);
 }
 
 /* ------------------------------------------------------------------ */

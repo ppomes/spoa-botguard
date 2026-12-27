@@ -88,7 +88,8 @@ static void dump_stats(const struct bg_engine *eng)
 	        "stats conns=%d accepted=%llu refused=%llu frames=%llu notifies=%llu hellos=%llu "
 	        "disconnects=%llu proto_errors=%llu checks=%llu reports=%llu failures=%llu "
 	        "fp_invalid=%llu evict_fp=%llu evict_key_a=%llu evict_key_b=%llu evict_pair=%llu "
-	        "score_ge50=%llu score_ge80=%llu fingerprints=%llu\n",
+	        "score_ge50=%llu score_ge80=%llu fingerprints=%llu "
+	        "token_valid=%llu token_invalid=%llu token_absent=%llu\n",
 	        nconns, (unsigned long long)conns_accepted, (unsigned long long)conns_refused,
 	        (unsigned long long)bg_proto_stats.frames, (unsigned long long)bg_proto_stats.notifies,
 	        (unsigned long long)bg_proto_stats.hellos, (unsigned long long)bg_proto_stats.disconnects,
@@ -98,7 +99,9 @@ static void dump_stats(const struct bg_engine *eng)
 	        (unsigned long long)s->evict_fp, (unsigned long long)s->evict_key_a,
 	        (unsigned long long)s->evict_key_b, (unsigned long long)s->evict_pair,
 	        (unsigned long long)s->score_ge50, (unsigned long long)s->score_ge80,
-	        (unsigned long long)s->fingerprints);
+	        (unsigned long long)s->fingerprints,
+	        (unsigned long long)s->token_valid, (unsigned long long)s->token_invalid,
+	        (unsigned long long)s->token_absent);
 	if (n) {
 		memcpy(sorted, lat_ring, n * sizeof(uint32_t));
 		qsort(sorted, n, sizeof(uint32_t), cmp_u32);

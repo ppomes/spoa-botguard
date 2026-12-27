@@ -143,6 +143,10 @@ struct bg_request {
 	struct bg_str sigalgs, versions;
 	struct bg_str alpn, http_ver, ua, hdr_names, method, path;
 	struct bg_str key_a, key_b, token;
+	/* Set by "token_required=false": this request is not expected to carry a
+	 * token, so the lack of one adds nothing to its score. The token is
+	 * verified all the same. Absent: a token is expected. */
+	bool          token_optional;
 	/* Replay only (never set from a frame): the counting fingerprint as it
 	 * was logged, used instead of computing one from the TLS fields. */
 	struct bg_str fp_given;
@@ -165,7 +169,15 @@ struct bg_report {
 	uint8_t       src[16];
 	unsigned      src_len;
 	struct bg_str fp, key_a, key_b;
+	/* What the application says of the action, when HAProxy passes it on:
+	 * "ok" or "failed" decide, any other value means "neither" (a step that
+	 * settles nothing), and an empty one leaves the decision to the status. */
+	struct bg_str outcome;
 };
+
+/* How a response counts: 1 = success, -1 = failure, 0 = neither. Without an
+ * outcome, 2xx/3xx is a success and 401/403 a failure. */
+int bg_report_outcome(const struct bg_report *rep);
 
 struct bg_stats {
 	uint64_t checks, reports, failures_counted;
@@ -173,6 +185,8 @@ struct bg_stats {
 	uint64_t fp_invalid;         /* check-request or fingerprint with no computable fingerprint */
 	uint64_t evict_fp, evict_key_a, evict_key_b, evict_pair; /* evictions of entries still alive */
 	uint64_t score_ge50, score_ge80;
+	/* check-request by token: valid, present but not valid, absent */
+	uint64_t token_valid, token_invalid, token_absent;
 };
 
 struct bg_engine;
@@ -225,6 +239,7 @@ struct bg_replay_level {
 struct bg_replay_result {
 	uint64_t events, skipped, out_of_order;
 	uint64_t failures, successes;
+	uint64_t token_valid, token_invalid, token_absent;
 	double   first_ts, last_ts;
 	unsigned nlevels;
 	struct bg_replay_level lv[BG_REPLAY_MAX_THRESHOLDS];

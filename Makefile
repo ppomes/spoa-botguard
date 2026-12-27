@@ -47,7 +47,7 @@ test-tools: botguard
 		--key-a-param user:/api/login --key-b-param shop:/order tests/replay/haproxy.log > tests/replay/events.out
 	diff -u tests/replay/haproxy.events tests/replay/events.out
 	./botguard -r tests/replay/haproxy.events > tests/replay/tools-report.out
-	grep -q '^replay: 8 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
+	grep -q '^replay: 11 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
 
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out

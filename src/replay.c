@@ -21,11 +21,15 @@
  *   ts        Unix time of the request, decimals allowed (required)
  *   src       client address, IPv4 or IPv6
  *   fp        counting fingerprint, as logged from bg.fp
- *   status    HTTP status of the response (absent: no response is reported)
+ *   status    HTTP status of the response
+ *   outcome   what the application said of the action: "ok", "failed", or
+ *             anything else for "neither"; decides instead of the status.
+ *             With neither status nor outcome, no response is reported
  *   key_a     targeted account, key_b: targeted resource
  *   ua        User-Agent, http_ver ("1.1", "2.0"), alpn ("h2", "http/1.1")
  *   token     challenge token, verified against the time of its event; an
  *             event without one is scored as a request without a valid token
+ *   token_required  0: no token is expected from this request (default: 1)
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -118,7 +122,8 @@ struct event {
 	uint8_t       src[16];
 	unsigned      src_len;
 	char          src_txt[INET6_ADDRSTRLEN];
-	struct bg_str fp, key_a, key_b, ua, http_ver, alpn, token;
+	struct bg_str fp, key_a, key_b, ua, http_ver, alpn, token, outcome;
+	bool          token_optional;
 };
 
 /* Splits <line> in place into key=value pairs. Returns NULL if the line is a
@@ -209,6 +214,14 @@ static const char *parse_event(char *line, struct event *ev)
 			ev->alpn = (struct bg_str){ val, vlen };
 		} else if (strcmp(key, "token") == 0) {
 			ev->token = (struct bg_str){ val, vlen };
+		} else if (strcmp(key, "outcome") == 0) {
+			ev->outcome = (struct bg_str){ val, vlen };
+		} else if (strcmp(key, "token_required") == 0) {
+			if (vlen == 0)
+				continue;
+			if (strcmp(val, "0") != 0 && strcmp(val, "1") != 0)
+				return "token_required is not 0 or 1";
+			ev->token_optional = val[0] == '0';
 		}
 		/* unknown field: ignored, so that an event file may carry more */
 	}
@@ -308,8 +321,11 @@ static int report(FILE *out, const struct bg_config *cfg, const struct bg_replay
 	if (r->events)
 		fprintf(out, "  from ts=%.3f to ts=%.3f (%.0f s), counters over a window of %u s\n",
 		        r->first_ts, r->last_ts, r->last_ts - r->first_ts, cfg->window_secs);
-	fprintf(out, "  responses: %llu failure(s) (401/403), %llu success(es) (2xx/3xx)\n",
+	fprintf(out, "  responses: %llu failure(s), %llu success(es)\n",
 	        (unsigned long long)r->failures, (unsigned long long)r->successes);
+	fprintf(out, "  tokens: %llu valid, %llu not valid, %llu absent\n",
+	        (unsigned long long)r->token_valid, (unsigned long long)r->token_invalid,
+	        (unsigned long long)r->token_absent);
 	fprintf(out, "  seen: %zu fingerprint(s), %zu address(es), %zu key_a, %zu key_b\n",
 	        fps->used, srcs->used, kas->used, kbs->used);
 
@@ -354,11 +370,6 @@ static int report(FILE *out, const struct bg_config *cfg, const struct bg_replay
 /* ------------------------------------------------------------------ */
 static const uint8_t replay_hash_key[16] = "botguard-replay";
 
-static bool status_is_success(int64_t st)
-{
-	return st >= 200 && st < 400;
-}
-
 int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_replay_opts *o,
               struct bg_replay_result *r)
 {
@@ -389,6 +400,7 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 		struct event ev;
 		const char *why;
 		unsigned reason = BG_REPLAY_REASONS - 1;
+		int outcome;
 		uint64_t now;
 
 		lineno++;
@@ -427,19 +439,31 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 		req.http_ver = ev.http_ver;
 		req.alpn = ev.alpn;
 		req.token = ev.token;
+		req.token_optional = ev.token_optional;
 		/* counters follow the clock that never goes back; a token is
 		 * checked against the time of its own request */
 		bg_check_request(eng, &req, &v, now, (uint64_t)ev.ts);
 
-		if (ev.has_status) {
-			struct bg_report rep = { .status = ev.status, .src_len = ev.src_len,
-			                         .fp = ev.fp, .key_a = ev.key_a, .key_b = ev.key_b };
+		if (v.token_ok)
+			r->token_valid++;
+		else if (ev.token.len)
+			r->token_invalid++;
+		else
+			r->token_absent++;
+
+		/* a response is reported when the event has a status or an outcome */
+		outcome = 0;
+		if (ev.has_status || ev.outcome.len) {
+			struct bg_report rep = { .status = ev.has_status ? ev.status : 0, .src_len = ev.src_len,
+			                         .fp = ev.fp, .key_a = ev.key_a, .key_b = ev.key_b,
+			                         .outcome = ev.outcome };
 
 			memcpy(rep.src, ev.src, sizeof(rep.src));
 			bg_report_response(eng, &rep, now);
-			if (ev.status == 401 || ev.status == 403)
+			outcome = bg_report_outcome(&rep);
+			if (outcome < 0)
 				r->failures++;
-			else if (status_is_success(ev.status))
+			else if (outcome > 0)
 				r->successes++;
 		}
 
@@ -448,7 +472,7 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 		    (ev.key_a.len && !(eka = rmap_get(&kas, ev.key_a.p, ev.key_a.len))) ||
 		    (ev.key_b.len && !(ekb = rmap_get(&kbs, ev.key_b.p, ev.key_b.len))))
 			goto out; /* out of memory */
-		if (ev.has_status && status_is_success(ev.status)) {
+		if (outcome > 0) {
 			if (efp) efp->ok++;
 			if (esrc) esrc->ok++;
 			if (eka) eka->ok++;
@@ -466,7 +490,7 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 				l->first_ts = ev.ts;
 			l->hits++;
 			l->by_reason[reason]++;
-			if (ev.has_status && status_is_success(ev.status))
+			if (outcome > 0)
 				l->hits_ok++;
 			if (efp) efp->hits[i]++;
 			if (esrc) esrc->hits[i]++;

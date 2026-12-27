@@ -172,7 +172,7 @@ def request(src, path, ua, ctx, cookie=None, method="POST"):
         data += chunk
     s.close()
     head = data.decode(errors="replace").split("\r\n\r\n", 1)[0]
-    return {"status": int(head.split(" ", 2)[1]), "bg": parse_bg(head),
+    return {"status": int(head.split(" ", 2)[1]), "bg": parse_bg(head), "head": head,
             "ms": (time.perf_counter() - t0) * 1000.0, "src": src}
 
 
@@ -408,6 +408,39 @@ def scenario_token():
     r3 = request("203.0.113.51", path, "MyApp/1.0", ctx_app(), cookie=f"bg_token={tok}")
     return {"no_token": r0["bg"].get("token_ok"), "valid_token": r1["bg"].get("token_ok"),
             "tampered_token": r2["bg"].get("token_ok"), "token_other_tls_stack": r3["bg"].get("token_ok")}
+
+
+def scenario_stage2():
+    """Stage 2: a token expected on the login path only, and the outcome
+    announced by the application behind an unchanging redirect."""
+    ctx = ctx_script()
+    res = {}
+    # botguard-token.conf gives a weight to the lack of a token
+    r = request("203.0.113.60", "/api/login?user=s2a&result=200", UA_SCRIPT, ctx)
+    res["login_without_token"] = f"score={r['bg'].get('score')} reason={r['bg'].get('reason')}"
+    r = request("203.0.113.60", "/order?shop=s2&result=200", UA_SCRIPT, ctx)
+    res["order_without_token_not_expected"] = f"score={r['bg'].get('score')} reason={r['bg'].get('reason')}"
+
+    def login(user, outcome):
+        return request("203.0.113.61", f"/api/login?user={user}&outcome={outcome}", UA_SCRIPT, ctx)
+
+    seen = [login("s2b", "failed") for _ in range(3)]
+    r = login("s2b", "code")
+    res["status_of_every_reply"] = sorted({x["status"] for x in seen + [r]})
+    res["outcome_header_reaches_client"] = any("x-auth-outcome" in x["head"].lower() for x in seen + [r])
+    res["after_3_failed"] = f"ka_fails={r['bg'].get('ka_fails')} src_ok={r['bg'].get('src_ok')}"
+    r = login("s2b", "ok")
+    res["after_1_code"] = f"ka_fails={r['bg'].get('ka_fails')} src_ok={r['bg'].get('src_ok')}"
+    r = login("s2b", "ok")
+    res["after_1_ok"] = f"ka_fails={r['bg'].get('ka_fails')} src_ok={r['bg'].get('src_ok')}"
+    res["as_expected"] = (res["login_without_token"] == "score=30 reason=no_token" and
+                          res["order_without_token_not_expected"] == "score=0 reason=-" and
+                          res["status_of_every_reply"] == [302] and
+                          not res["outcome_header_reaches_client"] and
+                          res["after_3_failed"] == "ka_fails=3 src_ok=0" and
+                          res["after_1_code"] == "ka_fails=3 src_ok=0" and
+                          res["after_1_ok"] == "ka_fails=3 src_ok=1")
+    return res
 
 
 # -------------------------------------------------------- real browsers ----
@@ -745,7 +778,7 @@ def fmt(v):
     return "-" if v is None or v == "" else str(v)
 
 
-def render(rows, down, lat, token, checks, nav):
+def render(rows, down, lat, token, stage2, checks, nav):
     out = [f"## Bench results ({args.mode} mode)", "",
            "| Scenario | Client | Requests | Addresses | 1st request >= 50 | 1st request >= 80 | Max score | Final reason | Final fp_ips | Distinct JA3 | Distinct counting fingerprints | Counting fingerprint (ja4ns) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -772,6 +805,8 @@ def render(rows, down, lat, token, checks, nav):
             f"| difference | {lat['added_us']['p50']} | {lat['added_us']['p99']} |", "",
             "Agent counters at the end of the measurement:", "", "```"] + lat["agent"] + ["```", ""]
     out += ["### Token (verification only)", "", "```", json.dumps(token, ensure_ascii=False), "```", ""]
+    out += ["### Stage 2: token expected per path, outcome announced by the application", "", "```"] + \
+           [f"{k}: {v}" for k, v in stage2.items()] + ["```", ""]
     out += ["### Checks", "", "```"] + [f"{k}: {v}" for k, v in checks.items()] + ["```", ""]
     return "\n".join(out)
 
@@ -807,6 +842,10 @@ def main():
         agent_restart()
         print("token...", flush=True)
         token = scenario_token()
+        agent_restart("botguard-token.conf")
+        print("stage 2...", flush=True)
+        stage2 = scenario_stage2()
+        agent_restart()
         print("browsers...", flush=True)
         nav = scenario_browsers()
         agent_restart()
@@ -831,16 +870,17 @@ def main():
             "LeakSanitizer reports": log.count("ERROR: LeakSanitizer"),
             "UBSan errors (runtime error)": log.count("runtime error"),
         }
-        report = render(rows, down, lat, token, checks, nav)
+        report = render(rows, down, lat, token, stage2, checks, nav)
         print(report)
         with open(os.path.join(args.out, f"results-{args.mode}.md"), "w") as f:
             f.write(report + "\n")
         with open(os.path.join(args.out, f"results-{args.mode}.json"), "w") as f:
-            json.dump({"rows": rows, "down": down, "latency": lat, "token": token, "ja3": ja3, "browsers": nav,
+            json.dump({"rows": rows, "down": down, "latency": lat, "token": token, "stage2": stage2, "ja3": ja3, "browsers": nav,
                        "checks": checks},
                       f, indent=1, ensure_ascii=False)
         bad = any(e != "agent exit=0" for e in exits) or not all(v["identical"] for v in ja3.values()) or checks["AddressSanitizer reports"] or \
-            checks["LeakSanitizer reports"] or checks["UBSan errors (runtime error)"]
+            checks["LeakSanitizer reports"] or checks["UBSan errors (runtime error)"] or \
+            not stage2["as_expected"]
         return 1 if bad else 0
     finally:
         shim.terminate()

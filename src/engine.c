@@ -420,6 +420,12 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 
 	/* --- token --- */
 	v->token_ok = bg_token_verify(c, req->token, v->fp, wall_now);
+	if (v->token_ok)
+		eng->stats.token_valid++;
+	else if (req->token.len)
+		eng->stats.token_invalid++;
+	else
+		eng->stats.token_absent++;
 
 	/* --- score: sum of the signals, capped at 100; reason = dominant signal --- */
 #define SIGNAL(points, name) do { \
@@ -438,8 +444,8 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	/* 2. identity inconsistency */
 	if (ua_incoherent(req))
 		SIGNAL(c->w_ua_incoherent, "ua_incoherent");
-	/* 3. no valid token */
-	if (!v->token_ok)
+	/* 3. no valid token, where one is expected */
+	if (!v->token_ok && !req->token_optional)
 		SIGNAL(c->w_no_token, "no_token");
 	/* 4a. failures on the same key_a */
 	SIGNAL(ramp(c->w_key_a_fail, v->key_a_fails, c->key_a_fail_min, c->key_a_fail_full), "key_a_fail");
@@ -454,10 +460,21 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 		eng->stats.score_ge80++;
 }
 
-/* HTTP status codes counted as failures. */
-static bool status_is_failure(int64_t status)
+static bool str_is(struct bg_str s, const char *lit)
 {
-	return status == 401 || status == 403;
+	return s.len == strlen(lit) && memcmp(s.p, lit, s.len) == 0;
+}
+
+int bg_report_outcome(const struct bg_report *rep)
+{
+	if (rep->outcome.len) {
+		if (str_is(rep->outcome, "ok"))
+			return 1;
+		return str_is(rep->outcome, "failed") ? -1 : 0;
+	}
+	if (rep->status >= 200 && rep->status < 400)
+		return 1;
+	return (rep->status == 401 || rep->status == 403) ? -1 : 0;
 }
 
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now)
@@ -465,14 +482,15 @@ void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint
 	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	struct centry *e;
+	int outcome = bg_report_outcome(rep);
 
 	eng->stats.reports++;
-	/* a success (2xx/3xx) is recorded for the (fingerprint, address) pair */
-	if (rep->status >= 200 && rep->status < 400 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
+	/* a success is recorded for the (fingerprint, address) pair */
+	if (outcome > 0 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
 		e = table_get(&eng->pair, pair_hash(eng, rep->fp, rep->src, rep->src_len), cur, true);
 		bump(&e->ev[idx]);
 	}
-	if (!status_is_failure(rep->status))
+	if (outcome >= 0)
 		return;
 	eng->stats.failures_counted++;
 	/* no creation here: the entry exists if check-request was handled */
