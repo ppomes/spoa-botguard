@@ -141,6 +141,11 @@ recompiling. This is the part that ages fastest.
 - Long lifetime (days) so as not to penalise tabs left open; silent renewal.
 - v1 may be limited to **verifying** a token and measuring who does not have one.
   Issuance with proof of work comes later.
+- Issuance as built: the challenge is itself signed and bound to the fingerprint
+  (`c1.expiry.nonce.bits.binding.signature`), so the agent stores nothing; the work is
+  a SHA-256 of the challenge and a counter starting with `bits` zero bits; the token
+  takes the nonce of the challenge. Still missing: counting per token, without which
+  a token handed around is not seen.
 
 A point of attention measured in production: on a back office, between a third and
 half of legitimate users had not reloaded the page for hours. Requiring the token

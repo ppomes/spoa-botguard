@@ -5,11 +5,14 @@ using signals other than the IP address (TLS fingerprint, application keys,
 client consistency). It blocks nothing: it returns variables, HAProxy logs and
 decides.
 
-Scope: stages 0 and 1 of the requirements specification (`SPECIFICATION.md`):
-the fingerprint alone as a log field (stage 0, see "Stage 0: observe first"),
-then fingerprint, counters and score (stage 1), plus the **verification** of
-the token from stage 2, and the replay of recorded requests through the
-scoring engine (see "Replaying logs"). This is a measurement prototype, not a
+Scope: stages 0, 1, 2 and 4 of the requirements specification
+(`SPECIFICATION.md`): the fingerprint alone as a log field (stage 0, see
+"Stage 0: observe first"), then fingerprint, counters and score (stage 1), the
+verification of the challenge token (stage 2) and its issuance against a proof
+of work (stage 4, see "Stage 4: issuing the token"), and the replay of
+recorded requests through the scoring engine (see "Replaying logs"). Stage 3,
+blocking, is a matter of HAProxy rules and of thresholds measured on real
+traffic: nothing here blocks. This is a measurement prototype, not a
 production-ready component.
 
 ## Building and testing
@@ -19,7 +22,7 @@ Dependencies: libc, libm, libcrypto (OpenSSL ≥ 3.0, `libssl-dev` headers), gcc
 ```sh
 make            # ./botguard binary (-Wall -Wextra -Werror, PIE, RELRO, stack protector)
 make test       # unit tests, deterministic fuzz of the decoder, pipelining test, replay, under ASan/UBSan
-make test-tools # the log converter (needs python3)
+make test-tools # the log converter (needs python3) and the browser script (with node)
 ./botguard -l 127.0.0.1 -p 12345 -c bench/botguard.conf
 ```
 
@@ -208,6 +211,58 @@ arguments (`bench/haproxy.cfg` and `bench/spoe-botguard.conf` show both):
 To measure who has no token before giving the signal any weight: the three
 `token_*` counters of the agent (`SIGUSR1`), the `token_ok` variable in the
 log, and the `tokens:` line of a replay report.
+
+### Stage 4: issuing the token
+
+A browser gets its token by doing a little work, with no page in between and
+nothing stored on the agent. `examples/stage4/` holds a HAProxy 2.8
+configuration, the script that the pages include, and `check.sh`, which runs
+the whole exchange for real.
+
+```
+GET  /.bg/challenge.js   the script (examples/stage4/challenge.js), served by HAProxy
+GET  /.bg/challenge      -> c1.<expiry>.<nonce>.<bits>.<link>.<signature>
+POST /.bg/token?c=<challenge>&s=<solution>
+                         -> Set-Cookie: bg_token=v1...; Secure; HttpOnly; SameSite=Lax
+```
+
+- Two messages: `get-challenge` returns `bg.challenge`; `issue-token` takes the
+  challenge and its solution and returns `bg.token` and `bg.token_ttl`, or
+  `bg.issue_err` (`bad_challenge`, `expired`, `other_client`, `bad_solution`,
+  `no_fingerprint`, `no_secret`). HAProxy builds the replies and sets the
+  cookie; the agent never talks to the client.
+- The work: find a decimal number such that
+  SHA-256(`<challenge>.<number>`) starts with `pow_bits` zero bits, 2^`pow_bits`
+  digests on average. With the default of 14, `challenge.js` takes about 35 ms
+  under node on the development machine (about 140 ms at 16 bits); each bit
+  doubles it. Checking a solution costs the agent one HMAC and one SHA-256.
+- A challenge is signed with `token_secret`, lasts `challenge_ttl` seconds
+  (120) and is bound to the TLS fingerprint of the client that asked for it,
+  as the token is: solved by one TLS stack, it is refused from another.
+- The token lasts `token_ttl` seconds (7 days). The cookie being `HttpOnly`,
+  the script remembers in `localStorage` when to ask again, at half that
+  lifetime, without the visitor noticing. A failure is silent: the script
+  never blocks a visitor.
+- A solution replayed while its challenge lasts gives a token with the **same
+  nonce**: the same client identity again, not a new one.
+- When the agent does not answer, `/.bg/challenge` and `/.bg/token` answer
+  503 and the site is served as before.
+
+What this does **not** do yet, and that matters before giving the token any
+weight:
+
+- **A token is not counted.** One client that did the work once can hand its
+  token to every machine that shares its TLS stack, for 7 days. The nonce is
+  there so that requests can be counted per token, and a token seen from many
+  addresses treated as one client; that counter does not exist yet.
+- The work is cheap for a native program (a fraction of a millisecond): it
+  filters out clients that run no script, it does not price out an attacker.
+- TLS session resumption gives the same browser a second fingerprint (see the
+  known limitations), hence a token that does not verify on resumed
+  connections.
+- `challenge.js` was run under node (`make test-tools`) and in one browser,
+  a headless Chromium 159 (`examples/stage4/check.sh`): not in Firefox, Safari
+  or a mobile browser, and the time it takes there was not measured.
 
 ### Two fingerprints: JA3 and "ja4ns" (an approximation of JA4)
 
@@ -460,11 +515,12 @@ No token: `token_ok=0`. Valid token bound to the client's fingerprint: `1`.
 Token altered by one character: `0`. Valid token presented by another TLS
 stack: `0`. The token is now bound to `bg.fp` (ja4ns): bound to the JA3, it
 would never have been valid twice in a row for a Chrome. The test token is
-minted with `botguard -c conf -m <fingerprint> <lifetime>`.
+minted with `botguard -c conf -m <fingerprint> <lifetime>`. Issuance is checked
+by `examples/stage4/check.sh`, not by the bench.
 
 ### ASan / UBSan
 
-- `make test` (523 checks, 300,000 mutated frames, a burst of 200
+- `make test` (802 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host
@@ -484,7 +540,9 @@ successes through `report-response`, configurable score, HMAC token
 verification, configuration reload, internal counters, reproducible bench with
 real browsers, fingerprint-only message and HAProxy configuration for stage 0,
 replay of recorded requests with a converter from HAProxy logs, token
-expected per request and outcome announced by the application (stage 2).
+expected per request and outcome announced by the application (stage 2),
+token issuance against a proof of work, with its HAProxy configuration and
+browser script (stage 4).
 
 Not done (see `SPECIFICATION.md`):
 
@@ -492,7 +550,8 @@ Not done (see `SPECIFICATION.md`):
   against HAProxy ≥ 3.2;
 - browser profile table (signal 2 is limited to "claims to be a browser but no
   HTTP/2"); `hdr_names` is received but **not used**;
-- signal 5 (sequences / enumeration); token issuing and proof of work;
+- signal 5 (sequences / enumeration); counters per token (a shared token is
+  not detected);
 - Unix socket (TCP only), syslog (stderr only), exposing the counters on a
   socket (signal only);
 - coverage-guided fuzzing (AFL/libFuzzer): only a fixed-seed mutation fuzz is

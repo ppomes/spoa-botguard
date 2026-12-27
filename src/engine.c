@@ -366,6 +366,45 @@ void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
 		eng->stats.fp_invalid++;
 }
 
+void bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
+                      char challenge[BG_MAX_CHALLENGE + 1], uint64_t wall_now)
+{
+	char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
+	unsigned char nonce[8];
+
+	eng->stats.challenges++;
+	challenge[0] = '\0';
+	fingerprints(eng, req, fp, ja3);
+	if (fp[0] == '\0') {
+		eng->stats.fp_invalid++;
+		return;
+	}
+	if (getrandom(nonce, sizeof(nonce), 0) != (ssize_t)sizeof(nonce) ||
+	    bg_challenge_make(&eng->cfg, fp, wall_now, nonce, challenge, BG_MAX_CHALLENGE + 1) < 0)
+		challenge[0] = '\0';
+}
+
+const char *bg_issue_token(struct bg_engine *eng, const struct bg_request *req,
+                           char token[BG_MAX_TOKEN + 1], uint64_t wall_now)
+{
+	char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
+	const char *why;
+
+	token[0] = '\0';
+	fingerprints(eng, req, fp, ja3);
+	if (fp[0] == '\0')
+		eng->stats.fp_invalid++;
+	why = bg_challenge_redeem(&eng->cfg, req->challenge, req->solution, fp, wall_now,
+	                          token, BG_MAX_TOKEN + 1);
+	if (why) {
+		token[0] = '\0';
+		eng->stats.issue_refused++;
+	} else {
+		eng->stats.tokens_issued++;
+	}
+	return why;
+}
+
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now)
 {

@@ -41,13 +41,16 @@ test: tests/test_unit tests/fuzz_frames tests/test_pipeline botguard botguard-as
 	diff -u tests/replay/expected.txt tests/replay/report.out
 
 # The log converter, then the replay of what it produced. Needs python3, which
-# "make test" does not.
+# "make test" does not. With node, also the script that browsers run to get a
+# token.
 test-tools: botguard
 	python3 tools/haproxy2events.py --method POST --path /api/login --path /order \
 		--key-a-param user:/api/login --key-b-param shop:/order tests/replay/haproxy.log > tests/replay/events.out
 	diff -u tests/replay/haproxy.events tests/replay/events.out
 	./botguard -r tests/replay/haproxy.events > tests/replay/tools-report.out
 	grep -q '^replay: 11 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
+	@if command -v node >/dev/null 2>&1; then node tests/challenge_js_test.js; \
+	else echo "node not found: examples/stage4/challenge.js not tested"; fi
 
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out

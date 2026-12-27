@@ -211,6 +211,8 @@ static void fill_request(struct bg_request *req, const char *name, uint64_t nlen
 		{ "key_a",       offsetof(struct bg_request, key_a) },
 		{ "key_b",       offsetof(struct bg_request, key_b) },
 		{ "token",       offsetof(struct bg_request, token) },
+		{ "challenge",   offsetof(struct bg_request, challenge) },
+		{ "solution",    offsetof(struct bg_request, solution) },
 	};
 
 	if (name_is(name, nlen, "src")) {
@@ -388,14 +390,18 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 		unsigned nargs;
 		struct bg_request req;
 		struct bg_report rep;
-		int kind; /* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint */
+		/* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint,
+		 * 4 get-challenge, 5 issue-token */
+		int kind;
 
 		if (spoe_decode_buffer(&p, end, &mname, &mlen) == -1 || mlen == 0 || p >= end)
 			goto invalid;
 		nargs = (unsigned char)*p++;
 		kind = name_is(mname, mlen, "check-request") ? 1 :
 		       name_is(mname, mlen, "report-response") ? 2 :
-		       name_is(mname, mlen, "fingerprint") ? 3 : 0;
+		       name_is(mname, mlen, "fingerprint") ? 3 :
+		       name_is(mname, mlen, "get-challenge") ? 4 :
+		       name_is(mname, mlen, "issue-token") ? 5 : 0;
 		memset(&req, 0, sizeof(req));
 		memset(&rep, 0, sizeof(rep));
 
@@ -410,7 +416,7 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			memset(&d, 0, sizeof(d));
 			if (spoe_decode_data(&p, end, &d, &type) == -1)
 				goto invalid;
-			if (kind == 1 || kind == 3)
+			if (kind == 1 || kind >= 3)
 				fill_request(&req, aname, alen, type, &d);
 			else if (kind == 2)
 				fill_report(&rep, aname, alen, type, &d);
@@ -458,6 +464,29 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 				w_setvar_scoped_str(&w, SPOE_SCOPE_SESS, "ja3", ja3);
 			if (bg_debug)
 				fprintf(stderr, "fingerprint fp=%s ja3=%s\n", fp[0] ? fp : "-", ja3[0] ? ja3 : "-");
+		} else if (kind == 4) {
+			/* Nothing is set when no challenge can be made (no
+			 * fingerprint, no secret): "-m found" tells in HAProxy. */
+			char challenge[BG_MAX_CHALLENGE + 1];
+
+			bg_get_challenge(eng, &req, challenge, wall_now);
+			if (challenge[0])
+				w_setvar_str(&w, "challenge", challenge);
+			if (bg_debug)
+				fprintf(stderr, "get-challenge %s\n", challenge[0] ? "made" : "none");
+		} else if (kind == 5) {
+			/* Either the token and its lifetime, or the reason. */
+			char token[BG_MAX_TOKEN + 1];
+			const char *why = bg_issue_token(eng, &req, token, wall_now);
+
+			if (!why) {
+				w_setvar_str(&w, "token", token);
+				w_setvar_u32(&w, "token_ttl", bg_engine_config(eng)->token_ttl);
+			} else {
+				w_setvar_str(&w, "issue_err", why);
+			}
+			if (bg_debug)
+				fprintf(stderr, "issue-token %s\n", why ? why : "issued");
 		}
 	}
 	if (w_finish(&w, out, outlen) != 0)
