@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+# The Makefile sets its own warning and hardening flags; CFLAGS and LDFLAGS
+# of dpkg-buildflags are added to them.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_install:
+	dh_auto_install -- PREFIX=/usr
+
+# The service is installed enabled; it listens on the loopback only.
+override_dh_installsystemd:
+	dh_installsystemd --restart-after-upgrade

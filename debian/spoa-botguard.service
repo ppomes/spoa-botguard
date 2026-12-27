@@ -1,0 +1,41 @@
+[Unit]
+Description=SPOE agent that scores sensitive requests for HAProxy
+Documentation=man:spoa-botguard(8) file:///usr/share/doc/spoa-botguard/README.md.gz
+After=network.target
+Before=haproxy.service
+
+[Service]
+Type=simple
+User=spoa-botguard
+Group=spoa-botguard
+EnvironmentFile=-/etc/default/spoa-botguard
+ExecStart=/usr/sbin/spoa-botguard -c /etc/spoa-botguard/botguard.conf $BOTGUARD_OPTS
+# SIGHUP reloads the configuration; SIGUSR1 writes the counters to the journal
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=1
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

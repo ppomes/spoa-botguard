@@ -12,7 +12,15 @@ HDRS     = src/bg.h src/spop/spop_functions.h src/spop/spoe_types.h src/spop/min
 all: botguard
 
 botguard: $(CORE) src/main.c $(HDRS)
-	$(CC) $(WARN) $(HARDEN) $(CFLAGS) -D_GNU_SOURCE -o $@ $(CORE) src/main.c -pie -Wl,-z,relro,-z,now $(LIBS)
+	$(CC) $(WARN) $(HARDEN) $(CFLAGS) -D_GNU_SOURCE -o $@ $(CORE) src/main.c -pie -Wl,-z,relro,-z,now $(LDFLAGS) $(LIBS)
+
+# Installed under a name that says what it is: "botguard" alone is too short
+# for a system-wide command. The Debian packaging (debian/) relies on this.
+PREFIX  ?= /usr/local
+install: botguard
+	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin
+	install -m 755 botguard $(DESTDIR)$(PREFIX)/sbin/spoa-botguard
+	install -m 755 tools/haproxy2events.py $(DESTDIR)$(PREFIX)/bin/spoa-botguard-haproxy2events
 
 # Same binary, instrumented (ASan + UBSan), to replay the bench.
 botguard-asan: $(CORE) src/main.c $(HDRS)
@@ -56,4 +64,4 @@ test-tools: botguard
 clean:
 	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out
 
-.PHONY: all test test-tools clean
+.PHONY: all install test test-tools clean

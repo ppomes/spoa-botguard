@@ -34,6 +34,35 @@ counters to stderr (including frame processing time, and how many scored
 requests carried a valid token, one that is not valid, or none), `SIGTERM`
 shuts down cleanly.
 
+### Debian package
+
+`debian/` builds a binary package (built and installed on Debian 13; it needs
+debhelper 13):
+
+```sh
+sudo apt install build-essential debhelper libssl-dev
+dpkg-buildpackage -us -uc -b      # runs "make test"; the .deb lands in the parent directory
+sudo apt install ../spoa-botguard_*.deb
+```
+
+What it installs:
+
+- `/usr/sbin/spoa-botguard` (the `botguard` binary, under a name long enough
+  for a system-wide command) and `/usr/bin/spoa-botguard-haproxy2events` (the
+  log converter, which needs python3), each with a manual page;
+- a systemd unit, `spoa-botguard.service`, started and enabled on
+  installation. It runs as its own unprivileged `spoa-botguard` user and
+  listens on 127.0.0.1:12345; the options are in `/etc/default/spoa-botguard`;
+- `/etc/spoa-botguard/botguard.conf`, readable by root and by the service
+  only because it holds `token_secret`. It is installed with no secret, so no
+  token is issued or accepted until one is set. `systemctl reload
+  spoa-botguard` rereads it;
+- this guide, the specification and `examples/` under
+  `/usr/share/doc/spoa-botguard/`.
+
+The package does not touch the HAProxy configuration. `systemctl kill -s USR1
+spoa-botguard` writes the counters to the journal.
+
 ## Running the bench
 
 Prerequisites: docker, python3, curl, openssl, flock (util-linux). Everything

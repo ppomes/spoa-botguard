@@ -1,0 +1,9 @@
+# Options passed to spoa-botguard by its systemd unit.
+#
+#   -l address   IPv4 listening address (default 127.0.0.1)
+#   -p port      listening port (default 12345)
+#   -d           one log line per scored request, in the journal
+#
+# SPOE is not encrypted and not authenticated: keep the agent on the loopback,
+# or on a network that only HAProxy reaches.
+BOTGUARD_OPTS="-l 127.0.0.1 -p 12345"

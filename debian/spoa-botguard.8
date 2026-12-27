@@ -1,0 +1,91 @@
+.TH SPOA-BOTGUARD 8 "December 2026" "spoa-botguard" "System administration"
+.SH NAME
+spoa-botguard \- SPOE agent that scores sensitive requests for HAProxy
+.SH SYNOPSIS
+.B spoa-botguard
+.RB [ \-l
+.IR address ]
+.RB [ \-p
+.IR port ]
+.RB [ \-c
+.IR file ]
+.RB [ \-d ]
+.br
+.B spoa-botguard \-c
+.I file
+.B \-m
+.I fingerprint lifetime
+.br
+.B spoa-botguard
+.RB [ \-c
+.IR file ]
+.B \-r
+.I events
+.RB [ \-t
+.IR score ]...
+.RB [ \-n
+.IR count ]
+.RB [ \-d ]
+.SH DESCRIPTION
+.B spoa-botguard
+listens for SPOE messages sent by HAProxy and answers each scored request
+with a score, the reason for it and the counters behind it. It decides
+nothing: the HAProxy configuration logs, marks or refuses according to the
+score.
+.PP
+With
+.B \-m
+it prints a test token for a fingerprint and exits. With
+.B \-r
+it replays recorded requests through the same engine, with their own clock,
+and reports what would have been caught.
+.SH OPTIONS
+.TP
+.BI \-l " address"
+IPv4 listening address (default 127.0.0.1).
+.TP
+.BI \-p " port"
+Listening port (default 12345).
+.TP
+.BI \-c " file"
+Configuration file. Without it the built-in values apply.
+.TP
+.B \-d
+One log line per scored request, on the standard error.
+.TP
+.BI \-m " fingerprint lifetime"
+Mints a token for that fingerprint, valid for that many seconds. Needs a
+configuration with a
+.BR token_secret .
+.TP
+.BI \-r " events"
+Replays the events of that file
+.RB ( \-
+for the standard input).
+.TP
+.BI \-t " score"
+Score threshold to report on in a replay (default: 50 and 80). May be given
+several times.
+.TP
+.BI \-n " count"
+Entries listed per category in the replay report (default 10).
+.SH SIGNALS
+.TP
+.B SIGHUP
+Reloads the configuration file.
+.TP
+.B SIGUSR1
+Writes the internal counters to the standard error.
+.SH FILES
+.TP
+.I /etc/spoa-botguard/botguard.conf
+Configuration read by the systemd unit.
+.TP
+.I /etc/default/spoa-botguard
+Options passed by the systemd unit.
+.TP
+.I /usr/share/doc/spoa-botguard/
+The guide, the specification and example HAProxy configurations.
+.SH SEE ALSO
+.BR spoa-botguard-haproxy2events (1),
+.BR haproxy (1)
