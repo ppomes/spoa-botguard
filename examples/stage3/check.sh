@@ -193,7 +193,9 @@ docker kill -s USR1 "$AGENT" >/dev/null
 sleep 0.3
 denied=$(docker logs "$AGENT" 2>&1 | sed -n 's/.* denied=\([0-9]*\).*/\1/p' | tail -1)
 in_log=$(logged ' bg_deny=1 ')
-[ "$denied" = "$in_log" ] && [ "$denied" -ge "$((refused + 8))" ] \
+# the refusals of the attack, of the newcomer without a token, of the shared token
+shared_refused=$(grep -c '^429$' "$TMP/shared")
+[ "$denied" = "$in_log" ] && [ "$denied" -ge "$((refused + 1 + shared_refused))" ] \
     || fail "the agent should have been told of the $in_log refused requests of the log, says $denied"
 docker logs "$HAPROXY" 2>&1 | grep -q 'user=partner.* bg_flag=login bg_deny=- ' \
     || fail "the never-block address should be marked and not refused in the log"

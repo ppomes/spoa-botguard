@@ -566,6 +566,11 @@ static void test_config(void)
 	CHECK(bg_config_set(&cfg, "w_fp_spread", "12abc") == -1);
 	CHECK(bg_config_set(&cfg, "unknown", "1") == -1);
 	CHECK(bg_config_set(&cfg, "window_secs", "0") == -1);
+	/* the estimate of addresses saturates near 3200: a limit above it would
+	 * never apply; 0 turns the limit off */
+	CHECK(bg_config_set(&cfg, "token_ips_max", "3000") == 0 && cfg.token_ips_max == 3000);
+	CHECK(bg_config_set(&cfg, "token_ips_max", "3001") == -1);
+	CHECK(bg_config_set(&cfg, "token_ips_max", "0") == 0 && cfg.token_ips_max == 0);
 
 	/* a read error is not an empty file: opening a directory succeeds,
 	 * reading it fails, and the configuration must be left untouched */
@@ -784,6 +789,27 @@ static void test_proto(void)
 	fb_msg(&f, "check-request", 0);
 	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
 	CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK && outlen - 4 <= 256);
+	/* a request with a fingerprint has a longer verdict: what decides (score,
+	 * reason, token, fingerprint) is given first, and the counters only as
+	 * far as there is room, rather than no verdict at all */
+	{
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 9, 1);
+		fb_msg(&f, "check-request", 5);
+		fb_int(&f, "tls_ver", 771);
+		fb_str(&f, "tls_ciphers", "47");
+		fb_str(&f, "tls_exts", "0-43");
+		fb_str(&f, "tls_proto", "TLSv1.3");
+		fb_str(&f, "alpn", "h2");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK && outlen - 4 <= 256);
+		CHECK(ack_find(out, outlen, "score", s, sizeof(s), &iv));
+		CHECK(ack_find(out, outlen, "reason", s, sizeof(s), &iv));
+		CHECK(ack_find(out, outlen, "token_ok", s, sizeof(s), &iv));
+		CHECK(ack_find(out, outlen, "token_worn", s, sizeof(s), &iv));
+		CHECK(ack_find(out, outlen, "fp", s, sizeof(s), &iv) && strlen(s) == 36);
+		CHECK(ack_find(out, outlen, "ja3", s, sizeof(s), &iv) && strlen(s) == 32);
+		CHECK(!ack_find(out, outlen, "key_b_rate", s, sizeof(s), &iv));
+	}
 	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 8, 1);
 	fb_msg(&f, "check-request", 0);
 	fb_msg(&f, "check-request", 0);

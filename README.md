@@ -88,7 +88,10 @@ client --PROXY v1 + TLS--> HAProxy 2.8 --SPOP/TCP--> botguard
 - Variables returned (transaction scope, `bg` prefix): `fp`, `ja3`, `score`,
   `reason`, `token_ok`, `fp_rate`, `fp_ips`, `key_a_rate`, `key_b_rate`, and
   three additions that are useful in the log: `fp_fails`, `key_a_fails`,
-  `src_ok`.
+  `src_ok`. What decides (`score`, `reason`, the token, the fingerprints)
+  comes first in the reply; with a very small negotiated frame size (HAProxy
+  allows down to 256 bytes, its default is 16 kB) the counters that do not
+  fit are left out, hence not set.
 
 ### Stage 0: observe first
 
@@ -318,7 +321,9 @@ request. Two things stand in the way:
 
 - **Each token is counted**, by its nonce: scored requests (`bg.tok_rate`) and
   distinct addresses (`bg.tok_ips`) over the window. Beyond `token_rate_max`
-  (60) or `token_ips_max` (4, to leave room for a phone that changes network),
+  (60) or `token_ips_max` (4, to leave room for a phone that changes network;
+  at most 3,000, as the count of addresses is an estimate that saturates
+  near 3,200),
   the token is **worn** (`bg.token_worn`): still valid, but it no longer
   exempts, and it adds `w_token_worn` points (0 by default) with the reason
   `token_worn`. Only a valid token gets an entry in the table (8,192 tokens,

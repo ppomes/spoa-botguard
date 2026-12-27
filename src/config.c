@@ -64,7 +64,7 @@ static const struct cfg_uint cfg_uints[] = {
 	CFG_U(w_ua_incoherent, 0, 100),
 	CFG_U(w_no_token, 0, 100),
 	CFG_U(token_rate_max, 0, 1000000),
-	CFG_U(token_ips_max, 0, 100000),
+	CFG_U(token_ips_max, 0, 3000),      /* the estimate of addresses saturates near 3200 */
 	CFG_U(w_token_worn, 0, 100),
 	CFG_U(pow_bits, 0, 32),
 	CFG_U(pow_bits_max, 0, 32),
