@@ -38,6 +38,10 @@ void bg_config_defaults(struct bg_config *cfg)
 	cfg->w_key_b_rate     = 80;
 	cfg->key_b_rate_min   = 5;
 	cfg->key_b_rate_full  = 20;
+	cfg->token_rate_max   = 60;
+	cfg->token_ips_max    = 4;
+	cfg->w_token_worn     = 0;       /* observe only: a worn token just stops exempting */
+	cfg->pow_bits_max     = 20;      /* about a million digests: seconds in a browser */
 	cfg->pow_bits         = 14;      /* about 16,000 digests: tens of milliseconds in a browser */
 	cfg->challenge_ttl    = 120;
 	cfg->token_ttl        = 7 * 86400;
@@ -59,7 +63,11 @@ static const struct cfg_uint cfg_uints[] = {
 	CFG_U(fp_spread_exempt, 0, 1),
 	CFG_U(w_ua_incoherent, 0, 100),
 	CFG_U(w_no_token, 0, 100),
+	CFG_U(token_rate_max, 0, 1000000),
+	CFG_U(token_ips_max, 0, 100000),
+	CFG_U(w_token_worn, 0, 100),
 	CFG_U(pow_bits, 0, 32),
+	CFG_U(pow_bits_max, 0, 32),
 	CFG_U(challenge_ttl, 10, 3600),
 	CFG_U(token_ttl, 60, 90 * 86400),
 	CFG_U(w_key_a_fail, 0, 100),

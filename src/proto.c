@@ -433,6 +433,9 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			w_setvar_u32(&w, "score", v.score);
 			w_setvar_str(&w, "reason", v.reason);
 			w_setvar_bool(&w, "token_ok", v.token_ok);
+			w_setvar_bool(&w, "token_worn", v.token_worn);
+			w_setvar_u32(&w, "tok_rate", v.tok_rate);
+			w_setvar_u32(&w, "tok_ips", v.tok_ips);
 			w_setvar_u32(&w, "fp_rate", v.fp_rate);
 			w_setvar_u32(&w, "fp_fails", v.fp_fails);
 			w_setvar_u32(&w, "fp_denied", v.fp_denied);
@@ -478,10 +481,12 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			/* Nothing is set when no challenge can be made (no
 			 * fingerprint, no secret): "-m found" tells in HAProxy. */
 			char challenge[BG_MAX_CHALLENGE + 1];
+			unsigned bits = bg_get_challenge(eng, &req, challenge, mono_now, wall_now);
 
-			bg_get_challenge(eng, &req, challenge, wall_now);
-			if (challenge[0])
+			if (challenge[0]) {
 				w_setvar_str(&w, "challenge", challenge);
+				w_setvar_u32(&w, "pow_bits", bits);
+			}
 			if (bg_debug)
 				fprintf(stderr, "get-challenge %s\n", challenge[0] ? "made" : "none");
 		} else if (kind == 5) {

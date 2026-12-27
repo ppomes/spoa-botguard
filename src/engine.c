@@ -50,7 +50,7 @@ struct bg_engine {
 	struct bg_stats  stats;
 	struct bg_md    *md;
 	uint8_t          hkey[16];
-	struct table     fp, ka, kb, pair;
+	struct table     fp, ka, kb, pair, tok;
 };
 
 /* ------------------------------------------------------------------ */
@@ -239,7 +239,8 @@ struct bg_engine *bg_engine_new(const struct bg_config *cfg)
 	    table_init(&eng->fp, BG_FP_SETS, sizeof(struct fpentry), true, &eng->stats.evict_fp) ||
 	    table_init(&eng->ka, BG_KEY_SETS, sizeof(struct centry), false, &eng->stats.evict_key_a) ||
 	    table_init(&eng->kb, BG_KEY_SETS, sizeof(struct centry), false, &eng->stats.evict_key_b) ||
-	    table_init(&eng->pair, BG_KEY_SETS, sizeof(struct centry), false, &eng->stats.evict_pair)) {
+	    table_init(&eng->pair, BG_KEY_SETS, sizeof(struct centry), false, &eng->stats.evict_pair) ||
+	    table_init(&eng->tok, BG_TOK_SETS, sizeof(struct fpentry), true, &eng->stats.evict_tok)) {
 		bg_engine_free(eng);
 		return NULL;
 	}
@@ -261,6 +262,7 @@ void bg_engine_free(struct bg_engine *eng)
 	free(eng->ka.mem);
 	free(eng->kb.mem);
 	free(eng->pair.mem);
+	free(eng->tok.mem);
 	free(eng);
 }
 
@@ -271,6 +273,7 @@ void bg_engine_set_config(struct bg_engine *eng, const struct bg_config *cfg)
 		table_reset(&eng->ka);
 		table_reset(&eng->kb);
 		table_reset(&eng->pair);
+		table_reset(&eng->tok);
 	}
 	eng->cfg = *cfg;
 }
@@ -369,22 +372,46 @@ void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
 		eng->stats.fp_invalid++;
 }
 
-void bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
-                      char challenge[BG_MAX_CHALLENGE + 1], uint64_t wall_now)
+/* Is signal 1 pointing at this fingerprint? Its condition, without the
+ * exemptions, which belong to one request. */
+static bool fp_suspect(const struct bg_config *c, uint32_t rate, uint32_t denied, uint32_t fails)
 {
+	uint32_t answered = rate > denied ? rate - denied : 0;
+
+	return answered && (uint64_t)fails * 100 >= (uint64_t)answered * c->fp_fail_pct_min;
+}
+
+unsigned bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
+                          char challenge[BG_MAX_CHALLENGE + 1], uint64_t mono_now, uint64_t wall_now)
+{
+	const struct bg_config *c = &eng->cfg;
 	char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
 	unsigned char nonce[8];
+	unsigned bits = c->pow_bits;
+	struct fpentry *f;
 
 	eng->stats.challenges++;
 	challenge[0] = '\0';
 	fingerprints(eng, req, fp, ja3);
 	if (fp[0] == '\0') {
 		eng->stats.fp_invalid++;
-		return;
+		return 0;
 	}
+	/* The price follows what a token buys: nothing more than pow_bits in
+	 * quiet times, up to pow_bits_max while the fingerprint is spread over
+	 * many addresses and mostly failing. No entry is created here. */
+	f = (struct fpentry *)table_get(&eng->fp, key_hash(eng, (struct bg_str){ fp, strlen(fp) }),
+	                                slot_of(eng, mono_now), false);
+	if (f && c->pow_bits_max > c->pow_bits && fp_suspect(c, sum_slots(f->c.ev), sum_slots(f->denied), sum_slots(f->c.fail)))
+		bits += ramp(c->pow_bits_max - c->pow_bits, fp_ips_estimate(f), c->fp_ips_min, c->fp_ips_full);
 	if (getrandom(nonce, sizeof(nonce), 0) != (ssize_t)sizeof(nonce) ||
-	    bg_challenge_make(&eng->cfg, fp, wall_now, nonce, challenge, BG_MAX_CHALLENGE + 1) < 0)
+	    bg_challenge_make(c, fp, wall_now, bits, nonce, challenge, BG_MAX_CHALLENGE + 1) < 0) {
 		challenge[0] = '\0';
+		return 0;
+	}
+	if (bits > c->pow_bits)
+		eng->stats.challenges_hard++;
+	return bits;
 }
 
 const char *bg_issue_token(struct bg_engine *eng, const struct bg_request *req,
@@ -415,7 +442,6 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	unsigned pts, best = 0, total = 0;
-	uint32_t answered;
 
 	memset(v, 0, sizeof(*v));
 	v->reason = "-";
@@ -463,7 +489,30 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	}
 
 	/* --- token --- */
-	v->token_ok = bg_token_verify(c, req->token, v->fp, wall_now);
+	{
+		struct bg_str nonce;
+
+		v->token_ok = bg_token_check(c, req->token, v->fp, wall_now, &nonce);
+		if (v->token_ok) {
+			/* One issued token is one client: count what presents it.
+			 * Only a valid token gets an entry, so each entry cost its
+			 * holder a proof of work. */
+			struct fpentry *t = (struct fpentry *)table_get(&eng->tok, key_hash(eng, nonce), cur, true);
+
+			bump(&t->c.ev[idx]);
+			if (req->src_len) {
+				uint64_t h = bg_siphash(eng->hkey, req->src, req->src_len) % BG_IPBITS;
+
+				t->ips[idx][h / 64] |= 1ULL << (h % 64);
+			}
+			v->tok_rate = sum_slots(t->c.ev);
+			v->tok_ips = fp_ips_estimate(t);
+			v->token_worn = (c->token_rate_max && v->tok_rate > c->token_rate_max) ||
+			                (c->token_ips_max && v->tok_ips > c->token_ips_max);
+			if (v->token_worn)
+				eng->stats.token_worn++;
+		}
+	}
 	if (v->token_ok)
 		eng->stats.token_valid++;
 	else if (req->token.len)
@@ -483,9 +532,8 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	 * to an address that has already succeeded at an action with this
 	 * fingerprint. The failures are weighed against the requests that were
 	 * answered: a refused one says nothing either way. */
-	answered = v->fp_rate > v->fp_denied ? v->fp_rate - v->fp_denied : 0;
-	if (!(c->fp_spread_exempt && (v->token_ok || v->src_ok)) &&
-	    answered && (uint64_t)v->fp_fails * 100 >= (uint64_t)answered * c->fp_fail_pct_min)
+	if (!(c->fp_spread_exempt && ((v->token_ok && !v->token_worn) || v->src_ok)) &&
+	    fp_suspect(c, v->fp_rate, v->fp_denied, v->fp_fails))
 		SIGNAL(ramp(c->w_fp_spread, v->fp_ips, c->fp_ips_min, c->fp_ips_full), "fp_spread");
 	/* 2. identity inconsistency */
 	if (ua_incoherent(req))
@@ -493,6 +541,9 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	/* 3. no valid token, where one is expected */
 	if (!v->token_ok && !req->token_optional)
 		SIGNAL(c->w_no_token, "no_token");
+	/* 3b. a token used as no single client would */
+	if (v->token_worn)
+		SIGNAL(c->w_token_worn, "token_worn");
 	/* 4a. failures on the same key_a */
 	SIGNAL(ramp(c->w_key_a_fail, v->key_a_fails, c->key_a_fail_min, c->key_a_fail_full), "key_a_fail");
 	/* 4b. actions on the same key_b */

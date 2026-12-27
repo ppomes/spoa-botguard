@@ -36,6 +36,7 @@
 #define BG_WAYS           4
 #define BG_FP_SETS        1024u   /* 4096 fingerprints tracked    (~1.9 MB) */
 #define BG_KEY_SETS       16384u  /* 65536 keys tracked per table (~4.7 MB each) */
+#define BG_TOK_SETS       2048u   /* 8192 tokens tracked          (~3.8 MB) */
 #define BG_SLOTS          6       /* the sliding window is split into 6 slots */
 #define BG_IPBITS         512     /* bits of the distinct-address counter, per slot */
 
@@ -82,8 +83,15 @@ struct bg_config {
 	char     token_secret[128];
 	size_t   token_secret_len;
 
+	/* A token is one client: beyond these limits over the window it is
+	 * "worn" and no longer exempts from signal 1 (0 = no limit). */
+	unsigned token_rate_max;     /* scored requests carrying the same token */
+	unsigned token_ips_max;      /* distinct addresses presenting the same token */
+	unsigned w_token_worn;       /* points for a worn token (0 = observe only) */
+
 	/* Issuing tokens against a proof of work */
 	unsigned pow_bits;           /* leading zero bits asked of the digest */
+	unsigned pow_bits_max;       /* ... for a fingerprint that signal 1 is pointing at */
 	unsigned challenge_ttl;      /* seconds given to solve a challenge */
 	unsigned token_ttl;          /* lifetime of an issued token, in seconds */
 };
@@ -130,6 +138,10 @@ int bg_ja4(struct bg_md *md, const struct bg_ja4_in *in, char out[BG_FP_MAX + 1]
 /*   link      = first 16 hex digits of SHA-256(fingerprint)                  */
 /*   signature = HMAC-SHA-256(secret, "v1.<exp>.<nonce>.<link>") as hex       */
 /* ------------------------------------------------------------------ */
+/* Same as bg_token_verify(); for a valid token, <nonce> (if not NULL) is
+ * set to its nonce, inside <token>: what identifies one issued token. */
+bool bg_token_check(const struct bg_config *cfg, struct bg_str token,
+                    const char *fp, uint64_t wall_now, struct bg_str *nonce);
 bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
                      const char *fp, uint64_t wall_now);
 /* Mints a token (tests and the -m command-line option). Returns the length or -1. */
@@ -140,9 +152,9 @@ int  bg_token_mint(const struct bg_config *cfg, const char *fp, uint64_t expires
  * solution such that SHA-256("<challenge>.<solution>") starts with <bits> zero
  * bits. Nothing is stored: the challenge is signed, and bound to the client's
  * fingerprint like the token.
- * Makes a challenge from 8 random bytes. Returns the length or -1. */
+ * Makes a challenge of <bits> bits from 8 random bytes. Returns the length or -1. */
 int bg_challenge_make(const struct bg_config *cfg, const char *fp, uint64_t wall_now,
-                      const unsigned char nonce[8], char *out, size_t outlen);
+                      unsigned bits, const unsigned char nonce[8], char *out, size_t outlen);
 /* Checks a challenge and its solution and, if they hold, mints the token into
  * out. Returns NULL, or the reason for the refusal (a static string). The
  * token takes the nonce of the challenge: a solution replayed while the
@@ -182,6 +194,8 @@ struct bg_verdict {
 	unsigned    score;           /* 0..100 */
 	const char *reason;          /* dominant reason, static string */
 	bool        token_ok;
+	bool        token_worn;      /* valid, but used beyond the limits of one client */
+	uint32_t    tok_rate, tok_ips; /* requests and distinct addresses for this token */
 	uint32_t    fp_rate, fp_fails, fp_ips;
 	uint32_t    fp_denied;       /* requests of this fingerprint that HAProxy refused */
 	uint32_t    key_a_rate, key_a_fails;
@@ -217,6 +231,8 @@ struct bg_stats {
 	/* check-request by token: valid, present but not valid, absent */
 	uint64_t token_valid, token_invalid, token_absent;
 	uint64_t challenges, tokens_issued, issue_refused;
+	uint64_t challenges_hard;    /* challenges made harder than pow_bits */
+	uint64_t token_worn, evict_tok;
 };
 
 struct bg_engine;
@@ -246,10 +262,12 @@ void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
                     char fp[BG_FP_MAX + 1], char ja3[BG_FP_HEX_LEN + 1]);
 
 /* Token issuing. Both touch no counter. A challenge is left empty when there
- * is no fingerprint to bind it to, or no secret. bg_issue_token() returns NULL
- * and the token, or the reason for the refusal. */
-void bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
-                      char challenge[BG_MAX_CHALLENGE + 1], uint64_t wall_now);
+ * is no fingerprint to bind it to, or no secret; otherwise its difficulty is
+ * returned: pow_bits, raised towards pow_bits_max while signal 1 points at
+ * the fingerprint, i.e. while a token is worth an exemption.
+ * bg_issue_token() returns NULL and the token, or the reason for the refusal. */
+unsigned bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
+                          char challenge[BG_MAX_CHALLENGE + 1], uint64_t mono_now, uint64_t wall_now);
 const char *bg_issue_token(struct bg_engine *eng, const struct bg_request *req,
                            char token[BG_MAX_TOKEN + 1], uint64_t wall_now);
 
@@ -260,7 +278,7 @@ uint64_t bg_siphash(const uint8_t key[16], const void *data, size_t len);
 /* Replay of recorded requests (see replay.c for the event format)    */
 /* ------------------------------------------------------------------ */
 #define BG_REPLAY_MAX_THRESHOLDS 4
-#define BG_REPLAY_REASONS        6   /* the five signals, then "-" (no signal) */
+#define BG_REPLAY_REASONS        7   /* the six signals, then "-" (no signal) */
 
 struct bg_replay_opts {
 	unsigned thresholds[BG_REPLAY_MAX_THRESHOLDS]; /* score thresholds to report on */

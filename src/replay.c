@@ -233,7 +233,7 @@ static const char *parse_event(char *line, struct event *ev)
 /* Report                                                             */
 /* ------------------------------------------------------------------ */
 static const char *const reasons[BG_REPLAY_REASONS] = {
-	"fp_spread", "ua_incoherent", "no_token", "key_a_fail", "key_b_rate", "-",
+	"fp_spread", "ua_incoherent", "no_token", "token_worn", "key_a_fail", "key_b_rate", "-",
 };
 
 /* Prints a value that comes from the event file, i.e. from a client: bytes

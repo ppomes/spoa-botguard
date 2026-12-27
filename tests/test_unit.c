@@ -969,7 +969,7 @@ static void test_replay(void)
 	CHECK(r.lv[1].hits == 25 - cfg.key_a_fail_full);  /* all the points */
 	CHECK(r.lv[0].first_ts == 1000 + cfg.key_a_fail_min);
 	CHECK(r.lv[0].n_src == 1 && r.lv[0].n_key_a == 1 && r.lv[0].n_fp == 1 && r.lv[0].n_key_b == 0);
-	CHECK(r.lv[0].by_reason[3] == r.lv[0].hits);      /* key_a_fail */
+	CHECK(r.lv[0].by_reason[4] == r.lv[0].hits);      /* key_a_fail */
 	CHECK(r.lv[0].hits_ok == 0 && r.lv[0].src_ok == 0 && r.lv[0].key_a_ok == 0);
 
 	/* --- the clock is the clock of the events ---
@@ -1060,7 +1060,7 @@ static void test_replay(void)
 		                      4000 + i, i / 250, 1 + i % 250, i, i % 7);
 	CHECK(n < sizeof(buf));
 	CHECK(replay_text(&cfg, buf, 1, 0, &r) == 0 && r.events == 1500);
-	CHECK(r.lv[0].n_key_b == 7 && r.lv[0].by_reason[4] == r.lv[0].hits && r.lv[0].hits > 0);
+	CHECK(r.lv[0].n_key_b == 7 && r.lv[0].by_reason[5] == r.lv[0].hits && r.lv[0].hits > 0);
 }
 
 /* Stage 2: a token that is not expected everywhere, and an outcome announced
@@ -1435,11 +1435,11 @@ static void test_challenge(void)
 	CHECK(bg_config_set(&cfg, "pow_bits", "10") == 0);
 
 	/* no secret: no challenge, no token */
-	CHECK(bg_challenge_make(&cfg, fp, 1000, nonce, ch, sizeof(ch)) == -1);
+	CHECK(bg_challenge_make(&cfg, fp, 1000, cfg.pow_bits, nonce, ch, sizeof(ch)) == -1);
 	CHECK(bg_config_set(&cfg, "token_secret", "test-secret") == 0);
-	CHECK(bg_challenge_make(&cfg, "", 1000, nonce, ch, sizeof(ch)) == -1);
-	CHECK(bg_challenge_make(&cfg, fp, 1000, nonce, ch, 50) == -1);
-	n = bg_challenge_make(&cfg, fp, 1000, nonce, ch, sizeof(ch));
+	CHECK(bg_challenge_make(&cfg, "", 1000, cfg.pow_bits, nonce, ch, sizeof(ch)) == -1);
+	CHECK(bg_challenge_make(&cfg, fp, 1000, cfg.pow_bits, nonce, ch, 50) == -1);
+	n = bg_challenge_make(&cfg, fp, 1000, cfg.pow_bits, nonce, ch, sizeof(ch));
 	CHECK(n > 0 && (size_t)n == strlen(ch) && (size_t)n <= BG_MAX_CHALLENGE);
 	CHECK(strncmp(ch, "c1.1120.0123456789abcdef.10.", 28) == 0);
 	CHECK(solve(ch, 10, sol) && unsolve(ch, 10, nosol));
@@ -1487,7 +1487,7 @@ static void test_challenge(void)
 	/* the difficulty is the one signed in the challenge, not the current one */
 	cfg.pow_bits = 0;
 	CHECK(bg_challenge_redeem(&cfg, S(ch), S(nosol), fp, 1010, tok2, sizeof(tok2)) != NULL);
-	n = bg_challenge_make(&cfg, fp, 1000, nonce, bad, sizeof(bad));
+	n = bg_challenge_make(&cfg, fp, 1000, cfg.pow_bits, nonce, bad, sizeof(bad));
 	CHECK(n > 0 && bg_challenge_redeem(&cfg, S(bad), S("0"), fp, 1010, tok2, sizeof(tok2)) == NULL);
 	cfg.pow_bits = 10;
 	bg_config_set(&cfg, "token_secret", "other-secret");
@@ -1520,6 +1520,7 @@ static void test_challenge(void)
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
 		CHECK(ack_find(out, outlen, "challenge", c1, sizeof(c1), &iv) && strncmp(c1, "c1.1120.", 8) == 0);
 		CHECK(ack_scope(out, outlen, "challenge") == SPOE_SCOPE_TXN);
+		CHECK(ack_find(out, outlen, "pow_bits", sv, sizeof(sv), &iv) && iv == 8);
 		CHECK(!ack_find(out, outlen, "score", sv, sizeof(sv), &iv));
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
 		CHECK(ack_find(out, outlen, "challenge", c2, sizeof(c2), &iv) && strcmp(c1, c2) != 0); /* random nonce */
@@ -1564,11 +1565,180 @@ static void test_challenge(void)
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
 		CHECK(ack_find(out, outlen, "token_ok", c2, sizeof(c2), &iv) && iv == 1);
 		CHECK(ack_find(out, outlen, "score", c2, sizeof(c2), &iv) && iv == 0);
+		CHECK(ack_find(out, outlen, "tok_rate", c2, sizeof(c2), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "tok_ips", c2, sizeof(c2), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "token_worn", c2, sizeof(c2), &iv) && iv == 0);
 		fb_check(&f, 8, "198.51.100.7", "curl/8", "1.1", "http/1.1", "", "", sv);
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
 		CHECK(ack_find(out, outlen, "token_ok", c2, sizeof(c2), &iv) && iv == 0);
 		bg_engine_free(e);
 	}
+}
+
+/* A token is one client, and its price follows what it buys. */
+static void test_token_cost(void)
+{
+	static const unsigned char nonce[8] = { 9, 8, 7, 6, 5, 4, 3, 2 }, nonce2[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	const struct bg_stats *s;
+	char ch[BG_MAX_CHALLENGE + 1], tok[BG_MAX_TOKEN + 1], tok2[BG_MAX_TOKEN + 1], tok3[BG_MAX_TOKEN + 1];
+	struct bg_str n1, n2;
+	unsigned bits;
+	static const uint8_t hkey[16] = "unit-test-key-1";
+
+	bg_config_defaults(&cfg);
+	CHECK(cfg.token_rate_max == 60 && cfg.token_ips_max == 4 && cfg.w_token_worn == 0 && cfg.pow_bits_max == 20);
+	bg_config_set(&cfg, "token_secret", "test-secret");
+	cfg.pow_bits = 0;
+	cfg.token_rate_max = 10;
+	cfg.w_token_worn = 25;
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey); /* the estimate of distinct addresses depends on it */
+	s = bg_engine_stats(e);
+
+	/* the fingerprint, then two tokens for it: two clients */
+	mkreq(&r, 1, "curl/8", "2.0", "h2", "", "");
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(bg_challenge_make(&cfg, v.fp, 1000, 0, nonce, ch, sizeof(ch)) > 0);
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S("0"), v.fp, 1000, tok, sizeof(tok)) == NULL);
+	/* the same challenge redeemed later: another expiry, the same nonce, hence the same client */
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S("0"), v.fp, 1050, tok2, sizeof(tok2)) == NULL && strcmp(tok, tok2) != 0);
+	CHECK(bg_token_check(&cfg, S(tok), v.fp, 1000, &n1) && bg_token_check(&cfg, S(tok2), v.fp, 1000, &n2));
+	CHECK(n1.len == 16 && n2.len == 16 && memcmp(n1.p, n2.p, 16) == 0 && memcmp(n1.p, "0908070605040302", 16) == 0);
+	CHECK(bg_challenge_make(&cfg, v.fp, 1000, 0, nonce2, ch, sizeof(ch)) > 0);
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S("0"), v.fp, 1000, tok3, sizeof(tok3)) == NULL);
+	n1.len = 99;
+	CHECK(!bg_token_check(&cfg, S("v1.junk"), v.fp, 1000, &n1) && n1.len == 99);
+
+	/* no token: no token counter */
+	CHECK(v.tok_rate == 0 && v.tok_ips == 0 && !v.token_worn);
+
+	/* --- rate: the 11th request of a token is one too many --- */
+	r.token = S(tok);
+	for (unsigned i = 1; i <= 10; i++) {
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.token_ok && !v.token_worn && v.tok_rate == i && v.tok_ips == 1 && v.score == 0);
+	}
+	r.token = S(tok2);                       /* the replayed one counts with it */
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_ok && v.token_worn && v.tok_rate == 11);
+	CHECK(v.score == 25 && strcmp(v.reason, "token_worn") == 0 && s->token_worn == 1);
+	/* the other token of the same fingerprint is another client */
+	r.token = S(tok3);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_ok && !v.token_worn && v.tok_rate == 1 && v.score == 0);
+	/* a token that is not valid is not counted at all */
+	r.token = S("v1.9999.0908070605040302.0000000000000000.00");
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(!v.token_ok && !v.token_worn && v.tok_rate == 0);
+	/* the window slides: the token is fresh again */
+	r.token = S(tok);
+	bg_check_request(e, &r, &v, 10 + 2 * cfg.window_secs, 1000);
+	CHECK(v.token_ok && !v.token_worn && v.tok_rate == 1);
+	bg_engine_free(e);
+
+	/* --- addresses: one token presented from more than 4 addresses --- */
+	cfg.token_rate_max = 0;                  /* no limit on the rate */
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey); /* the estimate of distinct addresses depends on it */
+	for (unsigned i = 1; i <= 4; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+		r.token = S(tok);
+		bg_check_request(e, &r, &v, 10, 1000);
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.token_ok && !v.token_worn && v.tok_ips == i && v.tok_rate == 2 * i);
+	}
+	mkreq(&r, 5, "curl/8", "2.0", "h2", "", "");
+	r.token = S(tok);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_worn && v.tok_ips == 5);
+	cfg.token_ips_max = 0;                   /* no limit at all */
+	bg_engine_set_config(e, &cfg);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_ok && !v.token_worn && v.tok_ips == 5);
+	bg_engine_free(e);
+
+	/* --- a worn token no longer exempts from the spread signal --- */
+	bg_config_defaults(&cfg);
+	bg_config_set(&cfg, "token_secret", "test-secret");
+	cfg.pow_bits = 0;
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey); /* the estimate of distinct addresses depends on it */
+	s = bg_engine_stats(e);
+	mkreq(&r, 1, "curl/8", "2.0", "h2", "", "");
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(bg_challenge_make(&cfg, v.fp, 1000, 0, nonce, ch, sizeof(ch)) > 0);
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S("0"), v.fp, 1000, tok, sizeof(tok)) == NULL);
+	/* quiet times: the plain difficulty */
+	cfg.pow_bits = 14;
+	bg_engine_set_config(e, &cfg);
+	bits = bg_get_challenge(e, &r, ch, 10, 1000);
+	CHECK(bits == 14 && strstr(ch, ".14.") != NULL && s->challenges_hard == 0);
+	/* an attack: the fingerprint fails from 60 addresses */
+	for (unsigned i = 2; i <= 60; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+		fail_report(e, &v, "", 10);
+	}
+	CHECK(v.score == 80 && strcmp(v.reason, "fp_spread") == 0);
+	/* a newcomer with a token is exempt... */
+	mkreq(&r, 200, "curl/8", "2.0", "h2", "", "");
+	r.token = S(tok);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_ok && !v.token_worn && v.score == 0);
+	/* ... until the token goes round: from the 5th address on, it is scored like the rest */
+	for (unsigned i = 201; i <= 203; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+		r.token = S(tok);
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(!v.token_worn && v.score == 0);
+	}
+	mkreq(&r, 204, "curl/8", "2.0", "h2", "", "");
+	r.token = S(tok);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.token_ok && v.token_worn && v.score == 80 && strcmp(v.reason, "fp_spread") == 0);
+
+	/* and a token now costs pow_bits_max to this fingerprint... */
+	bits = bg_get_challenge(e, &r, ch, 10, 1000);
+	CHECK(bits == 20 && strstr(ch, ".20.") != NULL && s->challenges_hard == 1);
+	/* ... not to another one */
+	r.alpn = S("http/1.1");
+	bits = bg_get_challenge(e, &r, ch, 10, 1000);
+	CHECK(bits == 14 && s->challenges_hard == 1);
+	r.alpn = S("h2");
+	/* pow_bits_max below pow_bits: never lowers the difficulty */
+	cfg.pow_bits_max = 10;
+	bg_engine_set_config(e, &cfg);
+	CHECK(bg_get_challenge(e, &r, ch, 10, 1000) == 14);
+	cfg.pow_bits_max = 20;
+	bg_engine_set_config(e, &cfg);
+	/* once the window has passed, back to the plain difficulty */
+	CHECK(bg_get_challenge(e, &r, ch, 10 + 2 * cfg.window_secs, 1000) == 14);
+	bg_engine_free(e);
+
+	/* --- half-way: between fp_ips_min and fp_ips_full the difficulty is in between --- */
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey); /* the estimate of distinct addresses depends on it */
+	for (unsigned i = 1; i <= 24; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+		fail_report(e, &v, "", 10);
+	}
+	bits = bg_get_challenge(e, &r, ch, 10, 1000);
+	CHECK(bits > 14 && bits < 20);
+	/* failures below fp_fail_pct_min: the plain difficulty, however many addresses */
+	bg_engine_free(e);
+	e = bg_engine_new(&cfg);
+	bg_engine_set_hash_key(e, hkey); /* the estimate of distinct addresses depends on it */
+	for (unsigned i = 1; i <= 60; i++) {
+		mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+	}
+	CHECK(bg_get_challenge(e, &r, ch, 10, 1000) == 14);
+	bg_engine_free(e);
 }
 
 int main(void)
@@ -1592,6 +1762,7 @@ int main(void)
 	RUN(test_replay);
 	RUN(test_stage2);
 	RUN(test_challenge);
+	RUN(test_token_cost);
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures ? 1 : 0;
 }
