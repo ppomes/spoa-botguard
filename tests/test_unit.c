@@ -1216,6 +1216,30 @@ static void test_stage2(void)
 		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
 		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 1);
 	}
+	/* report-denied: a failure, whatever status or outcome is sent with it */
+	{
+		char fp[64], sv[64];
+		uint64_t iv = 0;
+		uint64_t before = bg_proto_stats.denied;
+
+		fb_check(&f, 20, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "fp", fp, sizeof(fp), &iv));
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 0);
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 21, 2);
+		fb_msg(&f, "report-denied", 5);
+		fb_ip4(&f, "src", "198.51.100.9");
+		fb_int(&f, "status", 200);
+		fb_str(&f, "fp", fp);
+		fb_str(&f, "key_a", "bob");
+		fb_str(&f, "outcome", "ok");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(outlen == 4 + 7 && bg_proto_stats.denied == before + 1);
+		fb_check(&f, 22, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 0);
+	}
 	bg_engine_free(e);
 
 	/* --- and in a replay --- */

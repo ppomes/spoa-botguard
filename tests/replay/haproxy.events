@@ -9,3 +9,5 @@ ts=1799143211.000 src=203.0.113.13 fp=abc status=401 key_a=henry http_ver=2.0 al
 ts=1799143212.000 src=203.0.113.14 fp=abc status=302 key_a=ivy http_ver=2.0 outcome=failed alpn=h2 token_required=1
 ts=1799143213.000 src=203.0.113.15 fp=abc status=200 key_b=shop42 http_ver=2.0 alpn=h2 token_required=0
 ts=1799143214.000 src=203.0.113.16 fp=abc status=200 key_b=shop42 http_ver=2.0 alpn=h2
+ts=1799143215.000 src=203.0.113.17 fp=abc status=429 key_a=jack http_ver=2.0 outcome=failed alpn=h2
+ts=1799143216.000 src=203.0.113.18 fp=abc status=401 key_a=jack http_ver=2.0 alpn=h2

@@ -293,6 +293,7 @@ struct bg_conn_state {
 
 struct bg_proto_stats {
 	uint64_t frames, notifies, hellos, disconnects, proto_errors;
+	uint64_t denied;             /* "report-denied" messages */
 };
 extern struct bg_proto_stats bg_proto_stats;
 extern int bg_debug;

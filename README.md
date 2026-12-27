@@ -5,15 +5,16 @@ using signals other than the IP address (TLS fingerprint, application keys,
 client consistency). It blocks nothing: it returns variables, HAProxy logs and
 decides.
 
-Scope: stages 0, 1, 2 and 4 of the requirements specification
+Scope: the five stages of the requirements specification
 (`SPECIFICATION.md`): the fingerprint alone as a log field (stage 0, see
 "Stage 0: observe first"), then fingerprint, counters and score (stage 1), the
-verification of the challenge token (stage 2) and its issuance against a proof
-of work (stage 4, see "Stage 4: issuing the token"), and the replay of
-recorded requests through the scoring engine (see "Replaying logs"). Stage 3,
-blocking, is a matter of HAProxy rules and of thresholds measured on real
-traffic: nothing here blocks. This is a measurement prototype, not a
-production-ready component.
+verification of the challenge token (stage 2), an example of HAProxy rules
+that refuse path by path and gradually (stage 3, see "Stage 3: refusing"), and
+the issuance of the token against a proof of work (stage 4, see "Stage 4:
+issuing the token"); plus the replay of recorded requests through the scoring
+engine (see "Replaying logs"). The agent itself still blocks nothing, and no
+threshold here was measured on real traffic. This is a measurement prototype,
+not a production-ready component.
 
 ## Building and testing
 
@@ -211,6 +212,42 @@ arguments (`bench/haproxy.cfg` and `bench/spoe-botguard.conf` show both):
 To measure who has no token before giving the signal any weight: the three
 `token_*` counters of the agent (`SIGUSR1`), the `token_ok` variable in the
 log, and the `tokens:` line of a replay report.
+
+### Stage 3: refusing, path by path and gradually
+
+The agent scores; refusing is a matter of HAProxy rules. `examples/stage3/`
+holds a HAProxy 2.8 configuration for it, and `check.sh`, which plays the same
+attack against it in shadow mode and with enforcement.
+
+- **One threshold per path.** A request at or above the threshold of its path
+  is marked (`bg_flag=login` in the log).
+- **Shadow first, then a share.** `BG_ENFORCE_PCT`, an environment variable of
+  HAProxy, is the percentage of marked requests that get a 429. At 0, the
+  default, nothing is refused and the log says what would be. Raise it step by
+  step.
+- **A list of addresses that are never refused** (`never-block.lst`): partners
+  and integrations. They are still scored, marked and logged.
+- **A refused request is reported to the agent**, with the `report-denied`
+  message, and counts as a failure. It never gets a response from the
+  application, so nothing else would be reported for it: the failures of the
+  fingerprint would stop growing, its score would fall, and the attack would be
+  let in again. Checked by removing the rule: every other request then goes
+  through.
+- When the agent does not answer there is no score, hence nothing refused.
+
+What `check.sh` shows, with one client failing to log in from 100 addresses
+and `BG_ENFORCE_PCT=100`: on the run quoted here the first 36 requests reach the
+application (the spread signal needs about 40 addresses to reach 80, and the
+count of addresses is an estimate that varies a little from run to run), the
+64 that follow are refused, the last 30 without exception. Meanwhile the client that had logged
+in before the attack is served, and so is an address of the list. A newcomer
+with the same fingerprint is **refused**: this is the limitation described in
+"What the stable fingerprint cannot tell apart", and the reason why the
+specification makes the token a prerequisite for refusing on a fingerprint.
+
+The thresholds of the example (80 and 60) are placeholders. Replay your own
+logs (`botguard -r`) before choosing yours, and before raising
+`BG_ENFORCE_PCT`.
 
 ### Stage 4: issuing the token
 
@@ -520,7 +557,7 @@ by `examples/stage4/check.sh`, not by the bench.
 
 ### ASan / UBSan
 
-- `make test` (802 checks, 300,000 mutated frames, a burst of 200
+- `make test` (810 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host
@@ -542,7 +579,8 @@ real browsers, fingerprint-only message and HAProxy configuration for stage 0,
 replay of recorded requests with a converter from HAProxy logs, token
 expected per request and outcome announced by the application (stage 2),
 token issuance against a proof of work, with its HAProxy configuration and
-browser script (stage 4).
+browser script (stage 4), report of refused requests and an example of
+gradual, per-path refusal in HAProxy (stage 3).
 
 Not done (see `SPECIFICATION.md`):
 

@@ -391,7 +391,7 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 		struct bg_request req;
 		struct bg_report rep;
 		/* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint,
-		 * 4 get-challenge, 5 issue-token */
+		 * 4 get-challenge, 5 issue-token, 6 report-denied */
 		int kind;
 
 		if (spoe_decode_buffer(&p, end, &mname, &mlen) == -1 || mlen == 0 || p >= end)
@@ -401,7 +401,8 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 		       name_is(mname, mlen, "report-response") ? 2 :
 		       name_is(mname, mlen, "fingerprint") ? 3 :
 		       name_is(mname, mlen, "get-challenge") ? 4 :
-		       name_is(mname, mlen, "issue-token") ? 5 : 0;
+		       name_is(mname, mlen, "issue-token") ? 5 :
+		       name_is(mname, mlen, "report-denied") ? 6 : 0;
 		memset(&req, 0, sizeof(req));
 		memset(&rep, 0, sizeof(rep));
 
@@ -416,10 +417,10 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			memset(&d, 0, sizeof(d));
 			if (spoe_decode_data(&p, end, &d, &type) == -1)
 				goto invalid;
-			if (kind == 1 || kind >= 3)
-				fill_request(&req, aname, alen, type, &d);
-			else if (kind == 2)
+			if (kind == 2 || kind == 6)
 				fill_report(&rep, aname, alen, type, &d);
+			else if (kind != 0)
+				fill_request(&req, aname, alen, type, &d);
 		}
 
 		if (kind == 1) {
@@ -449,6 +450,15 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			}
 		} else if (kind == 2) {
 			bg_report_response(eng, &rep, mono_now);
+		} else if (kind == 6) {
+			/* A request that HAProxy refused never gets a response from
+			 * the application: without this message its counters would
+			 * stop moving, and the score would fall back as soon as the
+			 * blocking starts. It counts as a failure, whatever is sent. */
+			rep.outcome = (struct bg_str){ "failed", 6 };
+			rep.status = 0;
+			bg_report_response(eng, &rep, mono_now);
+			bg_proto_stats.denied++;
 		} else if (kind == 3) {
 			/* Stage 0: the fingerprints and nothing else. They are a
 			 * property of the TLS connection, hence the session scope:

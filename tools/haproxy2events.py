@@ -147,6 +147,9 @@ def convert(line, opts):
     for name, field in (("outcome", opts.outcome_field), ("alpn", opts.alpn_field),
                         ("token", opts.token_field), ("ua", opts.ua_field)):
         value = pick(field, None)
+        # a request that HAProxy refused was reported to the agent as a failure
+        if name == "outcome" and pick(opts.denied_field, None) == "1":
+            value = "failed"
         if value:
             event.append((name, value))
     # HAProxy logs a boolean variable as 0 or 1; anything else says nothing
@@ -179,6 +182,8 @@ def main():
     ap.add_argument("--token-field", default="token", help="log field holding the token (default: token)")
     ap.add_argument("--outcome-field", default="outcome",
                     help="log field holding the outcome announced by the application (default: outcome)")
+    ap.add_argument("--denied-field", default="bg_deny",
+                    help="log field telling, with 1, that HAProxy refused the request (default: bg_deny)")
     ap.add_argument("--token-required-field", default="token_req",
                     help="log field telling, with 0, that no token was expected (default: token_req)")
     ap.add_argument("--utc-offset", type=int, default=0, metavar="MINUTES",

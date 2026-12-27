@@ -1,0 +1,5 @@
+# Addresses and networks that are never refused, whatever their score: the
+# partners and integrations that call the API without a browser. They are
+# still scored and logged. One per line (documentation addresses here).
+198.51.100.250
+203.0.113.128/25
