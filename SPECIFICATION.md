@@ -379,6 +379,10 @@ without having been replayed**.
 - Replay uses the event clock, not the machine clock: four days of traffic replay in
   a few minutes.
 
+A first version exists (`botguard -r`, see "Replaying logs" in `README.md`). As there
+is no rule language yet, it replays the built-in signals and reports per score
+threshold instead of per rule.
+
 ### 11.7 Lessons from the incident to fold into the previous sections
 
 - **Section 4 (inputs)**: `key_a` / `key_b` become `arg_a` ... `arg_d`, four free

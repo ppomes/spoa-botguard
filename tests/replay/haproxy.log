@@ -1,0 +1,9 @@
+[NOTICE]   (1) : Loading success.
+198.51.100.10 [05/Jan/2027:10:00:00.250] 200 "POST /api/login?user=alice HTTP/2.0" Ta=12 bg_fp=t13d1516h2_8daaf6152771_02713d6af862 bg_ja3=0123456789abcdef0123456789abcdef fp_req=1 fp_fail=0 bg_err=- alpn=h2 ua="Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"
+198.51.100.10 [05/Jan/2027:10:00:01.000] 200 "GET /catalog HTTP/2.0" Ta=3 bg_fp=t13d1516h2_8daaf6152771_02713d6af862 bg_ja3=0123456789abcdef0123456789abcdef fp_req=2 fp_fail=0 bg_err=- alpn=h2 ua="Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"
+Jan  5 10:00:02 lb1 haproxy[812]: 2001:db8::42 [05/Jan/2027:10:00:02.125] 401 "POST https://shop.example/api/login?user=bob&next=%2Fcart HTTP/1.1" Ta=8 bg_fp=t13i3012h1_1d37bd780c83_900dfd039035 bg_ja3=- fp_req=1 fp_fail=1 bg_err=- alpn=http/1.1 ua="tool "quoted" back\slash"
+203.0.113.5 [05/Jan/2027:10:00:03.000] 200 "POST /order?shop=shop42 HTTP/2.0" Ta=20 bg_fp=- bg_ja3=- fp_req=- fp_fail=- bg_err=1 alpn=h2 ua="-"
+203.0.113.6 [05/Jan/2027:10:00:04.000] 200 "POST /api/login?user=carol HTTP/2.0" key_a=dave token=v1.x alpn=h2
+203.0.113.7 [05/Jan/2027:10:00:05.000] -1 "POST /api/login HTTP/1.1" bg_fp=abc alpn=- ua=""
+203.0.113.8 [05/Jan/2027:10:00:06.000] 400 "<BADREQ>" bg_fp=- ua="-"
+203.0.113.9 [32/Foo/2027:10:00:07.000] 200 "POST /api/login HTTP/1.1" bg_fp=abc

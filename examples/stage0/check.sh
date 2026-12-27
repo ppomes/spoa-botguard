@@ -5,7 +5,8 @@
 #
 #   examples/stage0/check.sh
 #
-# Prerequisites: docker, curl, openssl. Everything is local.
+# Prerequisites: docker, curl, openssl; python3 for the replay of the log.
+# Everything is local.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -124,5 +125,21 @@ case "$last" in
 *" bg_err="[0-9]*) ;;
 *) fail "agent frozen: bg_err is not set" ;;
 esac
+
+# The log is replayable: converted to events, it goes through the scoring
+# engine of the agent, offline. Skipped without python3.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$ROOT/tools/haproxy2events.py" "$TMP/log" > "$TMP/events" \
+        || fail "the log could not be converted to events"
+    docker exec -i "$AGENT" /opt/botguard/botguard -r - < "$TMP/events" > "$TMP/replay" \
+        || fail "the replay of the log failed"
+    echo "--- replay of the 5 requests ---"
+    head -4 "$TMP/replay"
+    grep -q '^replay: 5 events, 0 line(s) skipped' "$TMP/replay" || fail "the replay did not read 5 events"
+    grep -q 'seen: 2 fingerprint(s), 1 address(es)' "$TMP/replay" || fail "the replay did not see 2 fingerprints"
+    grep -q ' alpn=h2 ua=curl/' "$TMP/events" || fail "the events carry no ALPN or User-Agent"
+else
+    echo "python3 not found: replay of the log not checked"
+fi
 
 echo "stage 0 example: OK (5 requests, 3 connections, 3 agent calls; served without the agent)"

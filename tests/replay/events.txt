@@ -1,0 +1,214 @@
+# Synthetic events for the replay test, written by tests/replay/gen_events.py.
+# 1. ordinary customers: successes, and one mistyped password for two of them
+ts=1700000000.000 src=198.51.100.10 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer0 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000007.000 src=198.51.100.11 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer1 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000014.000 src=198.51.100.12 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer2 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000021.000 src=198.51.100.13 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000025.000 src=198.51.100.13 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000032.000 src=198.51.100.14 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer4 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000039.000 src=198.51.100.15 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer5 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000046.000 src=198.51.100.16 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer6 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000053.000 src=198.51.100.17 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer7 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000057.000 src=198.51.100.17 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer7 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000064.000 src=198.51.100.18 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer8 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000071.000 src=198.51.100.19 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer9 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000078.000 src=198.51.100.20 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer10 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000085.000 src=198.51.100.21 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer11 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000092.000 src=198.51.100.22 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer12 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000099.000 src=198.51.100.23 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer13 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000106.000 src=198.51.100.24 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer14 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000113.000 src=198.51.100.25 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer15 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000120.000 src=198.51.100.26 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer16 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000127.000 src=198.51.100.27 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer17 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000134.000 src=198.51.100.28 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer18 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000141.000 src=198.51.100.29 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer19 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+# 2. distributed password guessing: one tool, 60 addresses, 30 accounts, all refused
+ts=1700000148.000 src=203.0.113.1 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim0 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000148.500 src=203.0.113.2 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim1 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000149.000 src=203.0.113.3 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim2 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000149.500 src=203.0.113.4 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim3 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000150.000 src=203.0.113.5 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim4 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000150.500 src=203.0.113.6 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim5 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000151.000 src=203.0.113.7 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim6 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000151.500 src=203.0.113.8 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim7 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000152.000 src=203.0.113.9 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim8 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000152.500 src=203.0.113.10 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim9 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000153.000 src=203.0.113.11 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim10 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000153.500 src=203.0.113.12 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim11 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000154.000 src=203.0.113.13 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim12 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000154.500 src=203.0.113.14 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim13 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000155.000 src=203.0.113.15 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim14 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000155.500 src=203.0.113.16 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim15 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000156.000 src=203.0.113.17 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim16 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000156.500 src=203.0.113.18 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim17 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000157.000 src=203.0.113.19 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim18 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000157.500 src=203.0.113.20 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim19 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000158.000 src=203.0.113.21 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim20 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000158.500 src=203.0.113.22 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim21 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000159.000 src=203.0.113.23 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim22 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000159.500 src=203.0.113.24 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim23 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000160.000 src=203.0.113.25 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim24 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000160.500 src=203.0.113.26 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim25 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000161.000 src=203.0.113.27 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim26 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000161.500 src=203.0.113.28 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim27 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000162.000 src=203.0.113.29 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim28 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000162.500 src=203.0.113.30 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim29 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000163.000 src=203.0.113.31 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim0 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000163.500 src=203.0.113.32 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim1 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000164.000 src=203.0.113.33 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim2 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000164.500 src=203.0.113.34 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim3 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000165.000 src=203.0.113.35 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim4 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000165.500 src=203.0.113.36 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim5 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000166.000 src=203.0.113.37 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim6 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000166.500 src=203.0.113.38 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim7 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000167.000 src=203.0.113.39 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim8 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000167.500 src=203.0.113.40 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim9 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000168.000 src=203.0.113.41 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim10 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000168.500 src=203.0.113.42 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim11 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000169.000 src=203.0.113.43 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim12 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000169.500 src=203.0.113.44 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim13 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000170.000 src=203.0.113.45 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim14 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000170.500 src=203.0.113.46 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim15 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000171.000 src=203.0.113.47 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim16 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000171.500 src=203.0.113.48 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim17 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000172.000 src=203.0.113.49 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim18 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000172.500 src=203.0.113.50 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim19 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000173.000 src=203.0.113.51 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim20 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000173.500 src=203.0.113.52 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim21 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000174.000 src=203.0.113.53 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim22 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000174.500 src=203.0.113.54 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim23 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000175.000 src=203.0.113.55 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim24 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000175.500 src=203.0.113.56 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim25 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000176.000 src=203.0.113.57 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim26 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000176.500 src=203.0.113.58 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim27 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000177.000 src=203.0.113.59 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim28 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000177.500 src=203.0.113.60 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim29 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000178.000 src=203.0.113.1 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim0 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000178.500 src=203.0.113.2 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim1 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000179.000 src=203.0.113.3 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim2 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000179.500 src=203.0.113.4 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim3 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000180.000 src=203.0.113.5 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim4 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000180.500 src=203.0.113.6 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim5 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000181.000 src=203.0.113.7 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim6 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000181.500 src=203.0.113.8 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim7 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000182.000 src=203.0.113.9 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim8 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000182.500 src=203.0.113.10 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim9 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000183.000 src=203.0.113.11 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim10 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000183.500 src=203.0.113.12 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim11 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000184.000 src=203.0.113.13 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim12 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000184.500 src=203.0.113.14 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim13 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000185.000 src=203.0.113.15 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim14 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000185.500 src=203.0.113.16 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim15 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000186.000 src=203.0.113.17 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim16 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000186.500 src=203.0.113.18 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim17 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000187.000 src=203.0.113.19 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim18 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000187.500 src=203.0.113.20 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim19 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000188.000 src=203.0.113.21 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim20 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000188.500 src=203.0.113.22 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim21 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000189.000 src=203.0.113.23 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim22 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000189.500 src=203.0.113.24 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim23 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000190.000 src=203.0.113.25 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim24 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000190.500 src=203.0.113.26 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim25 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000191.000 src=203.0.113.27 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim26 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000191.500 src=203.0.113.28 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim27 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000192.000 src=203.0.113.29 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim28 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000192.500 src=203.0.113.30 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim29 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000193.000 src=203.0.113.31 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim0 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000193.500 src=203.0.113.32 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim1 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000194.000 src=203.0.113.33 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim2 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000194.500 src=203.0.113.34 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim3 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000195.000 src=203.0.113.35 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim4 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000195.500 src=203.0.113.36 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim5 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000196.000 src=203.0.113.37 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim6 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000196.500 src=203.0.113.38 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim7 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000197.000 src=203.0.113.39 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim8 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000197.500 src=203.0.113.40 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim9 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000198.000 src=203.0.113.41 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim10 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000198.500 src=203.0.113.42 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim11 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000199.000 src=203.0.113.43 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim12 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000199.500 src=203.0.113.44 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim13 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000200.000 src=203.0.113.45 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim14 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000200.500 src=203.0.113.46 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim15 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000201.000 src=203.0.113.47 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim16 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000201.500 src=203.0.113.48 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim17 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000202.000 src=203.0.113.49 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim18 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000202.500 src=203.0.113.50 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim19 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000203.000 src=203.0.113.51 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim20 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000203.500 src=203.0.113.52 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim21 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000204.000 src=203.0.113.53 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim22 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000204.500 src=203.0.113.54 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim23 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000205.000 src=203.0.113.55 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim24 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000205.500 src=203.0.113.56 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim25 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000206.000 src=203.0.113.57 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim26 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000206.500 src=203.0.113.58 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim27 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000207.000 src=203.0.113.59 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim28 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000207.500 src=203.0.113.60 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=victim29 ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+# 3. a customer using the same tool as the attacker, hence the same fingerprint
+ts=1700000208.000 src=198.51.100.200 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=200 key_a=integrator ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+ts=1700000210.000 src=198.51.100.200 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=200 key_a=integrator ua="python-requests/2.31" http_ver=1.1 alpn=http/1.1
+# 4. one account hammered from one address, and a success in the end
+ts=1700000212.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000213.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000214.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000215.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000216.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000217.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000218.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000219.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000220.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000221.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000222.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000223.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000224.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000225.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000226.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000227.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000228.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000229.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000230.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000231.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000232.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000233.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000234.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000235.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000236.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=401 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000237.000 src=192.0.2.77 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer3 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+# 5. serial order creation on one shop
+ts=1700000267.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000269.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000271.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000273.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000275.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000277.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000279.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000281.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000283.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000285.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000287.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000289.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000291.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000293.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000295.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000297.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000299.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000301.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000303.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000305.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000307.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000309.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000311.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000313.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000315.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000317.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000319.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000321.000 src=192.0.2.100 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000323.000 src=192.0.2.101 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000325.000 src=192.0.2.102 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_b=shop42 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+# 6. a browser User-Agent over HTTP/1.1
+ts=1700000327.000 src=192.0.2.9 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=200 key_a=customer9 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=1.1 alpn=http/1.1
+# 7. what a real file also holds: an event older than the previous one, an
+#    unknown field, and two lines that are not events
+ts=1700000324.000 src=198.51.100.10 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer0 ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" http_ver=2.0 alpn=h2
+ts=1700000334.000 src=198.51.100.11 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=customer1 extra=ignored
+this line is not an event
+ts=1700000335.000 src=not-an-address fp=t13d1516h2_8daaf6152771_02713d6af862 status=200
