@@ -32,6 +32,7 @@ struct centry {
 
 struct fpentry {
 	struct centry c;              /* must stay first */
+	uint32_t denied[BG_SLOTS];    /* requests refused by HAProxy, per slot */
 	uint64_t ips[BG_SLOTS][IPWORDS]; /* linear counting of addresses, per slot */
 };
 
@@ -133,8 +134,10 @@ static void entry_advance(const struct table *t, struct centry *e, uint64_t cur)
 
 		e->ev[idx] = 0;
 		e->fail[idx] = 0;
-		if (t->has_ips)
+		if (t->has_ips) {
+			((struct fpentry *)e)->denied[idx] = 0;
 			memset(((struct fpentry *)e)->ips[idx], 0, sizeof(uint64_t) * IPWORDS);
+		}
 	}
 	e->last_slot = cur;
 }
@@ -366,6 +369,45 @@ void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
 		eng->stats.fp_invalid++;
 }
 
+void bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
+                      char challenge[BG_MAX_CHALLENGE + 1], uint64_t wall_now)
+{
+	char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
+	unsigned char nonce[8];
+
+	eng->stats.challenges++;
+	challenge[0] = '\0';
+	fingerprints(eng, req, fp, ja3);
+	if (fp[0] == '\0') {
+		eng->stats.fp_invalid++;
+		return;
+	}
+	if (getrandom(nonce, sizeof(nonce), 0) != (ssize_t)sizeof(nonce) ||
+	    bg_challenge_make(&eng->cfg, fp, wall_now, nonce, challenge, BG_MAX_CHALLENGE + 1) < 0)
+		challenge[0] = '\0';
+}
+
+const char *bg_issue_token(struct bg_engine *eng, const struct bg_request *req,
+                           char token[BG_MAX_TOKEN + 1], uint64_t wall_now)
+{
+	char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
+	const char *why;
+
+	token[0] = '\0';
+	fingerprints(eng, req, fp, ja3);
+	if (fp[0] == '\0')
+		eng->stats.fp_invalid++;
+	why = bg_challenge_redeem(&eng->cfg, req->challenge, req->solution, fp, wall_now,
+	                          token, BG_MAX_TOKEN + 1);
+	if (why) {
+		token[0] = '\0';
+		eng->stats.issue_refused++;
+	} else {
+		eng->stats.tokens_issued++;
+	}
+	return why;
+}
+
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now)
 {
@@ -373,6 +415,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	unsigned pts, best = 0, total = 0;
+	uint32_t answered;
 
 	memset(v, 0, sizeof(*v));
 	v->reason = "-";
@@ -397,6 +440,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 		}
 		v->fp_rate = sum_slots(f->c.ev);
 		v->fp_fails = sum_slots(f->c.fail);
+		v->fp_denied = sum_slots(f->denied);
 		v->fp_ips = fp_ips_estimate(f);
 		if (req->src_len &&
 		    (pe = table_get(&eng->pair, pair_hash(eng, fps, req->src, req->src_len), cur, false)))
@@ -420,6 +464,12 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 
 	/* --- token --- */
 	v->token_ok = bg_token_verify(c, req->token, v->fp, wall_now);
+	if (v->token_ok)
+		eng->stats.token_valid++;
+	else if (req->token.len)
+		eng->stats.token_invalid++;
+	else
+		eng->stats.token_absent++;
 
 	/* --- score: sum of the signals, capped at 100; reason = dominant signal --- */
 #define SIGNAL(points, name) do { \
@@ -431,15 +481,17 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	 * A stable fingerprint is shared by all users of a given browser: this
 	 * signal is therefore not applied to a request carrying a valid token, nor
 	 * to an address that has already succeeded at an action with this
-	 * fingerprint. */
+	 * fingerprint. The failures are weighed against the requests that were
+	 * answered: a refused one says nothing either way. */
+	answered = v->fp_rate > v->fp_denied ? v->fp_rate - v->fp_denied : 0;
 	if (!(c->fp_spread_exempt && (v->token_ok || v->src_ok)) &&
-	    v->fp_rate && (uint64_t)v->fp_fails * 100 >= (uint64_t)v->fp_rate * c->fp_fail_pct_min)
+	    answered && (uint64_t)v->fp_fails * 100 >= (uint64_t)answered * c->fp_fail_pct_min)
 		SIGNAL(ramp(c->w_fp_spread, v->fp_ips, c->fp_ips_min, c->fp_ips_full), "fp_spread");
 	/* 2. identity inconsistency */
 	if (ua_incoherent(req))
 		SIGNAL(c->w_ua_incoherent, "ua_incoherent");
-	/* 3. no valid token */
-	if (!v->token_ok)
+	/* 3. no valid token, where one is expected */
+	if (!v->token_ok && !req->token_optional)
 		SIGNAL(c->w_no_token, "no_token");
 	/* 4a. failures on the same key_a */
 	SIGNAL(ramp(c->w_key_a_fail, v->key_a_fails, c->key_a_fail_min, c->key_a_fail_full), "key_a_fail");
@@ -454,10 +506,21 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 		eng->stats.score_ge80++;
 }
 
-/* HTTP status codes counted as failures. */
-static bool status_is_failure(int64_t status)
+static bool str_is(struct bg_str s, const char *lit)
 {
-	return status == 401 || status == 403;
+	return s.len == strlen(lit) && memcmp(s.p, lit, s.len) == 0;
+}
+
+int bg_report_outcome(const struct bg_report *rep)
+{
+	if (rep->outcome.len) {
+		if (str_is(rep->outcome, "ok"))
+			return 1;
+		return str_is(rep->outcome, "failed") ? -1 : 0;
+	}
+	if (rep->status >= 200 && rep->status < 400)
+		return 1;
+	return (rep->status == 401 || rep->status == 403) ? -1 : 0;
 }
 
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now)
@@ -465,14 +528,32 @@ void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint
 	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	struct centry *e;
+	int outcome = bg_report_outcome(rep);
 
 	eng->stats.reports++;
-	/* a success (2xx/3xx) is recorded for the (fingerprint, address) pair */
-	if (rep->status >= 200 && rep->status < 400 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
+	if (rep->denied) {
+		eng->stats.denied++;
+		if (rep->fp.len && rep->fp.len <= BG_FP_MAX &&
+		    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, false))) {
+			struct fpentry *f = (struct fpentry *)e;
+			unsigned prev = (unsigned)((cur + BG_SLOTS - 1) % BG_SLOTS);
+
+			/* The refusal follows its check by a moment, during which
+			 * the slot may have turned. It is counted where its request
+			 * was, so that both leave the window together: in the slot
+			 * before when this one has no request left to refuse. */
+			if (f->denied[idx] >= e->ev[idx] && f->denied[prev] < e->ev[prev])
+				idx = prev;
+			bump(&f->denied[idx]);
+		}
+		return;
+	}
+	/* a success is recorded for the (fingerprint, address) pair */
+	if (outcome > 0 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
 		e = table_get(&eng->pair, pair_hash(eng, rep->fp, rep->src, rep->src_len), cur, true);
 		bump(&e->ev[idx]);
 	}
-	if (!status_is_failure(rep->status))
+	if (outcome >= 0)
 		return;
 	eng->stats.failures_counted++;
 	/* no creation here: the entry exists if check-request was handled */

@@ -78,6 +78,7 @@ client --TLS--> HAProxy --SPOP (local TCP or Unix socket)--> agent
 | `key_a` | chosen by the configuration | e.g. targeted account identifier |
 | `key_b` | chosen by the configuration | e.g. targeted resource (shop, product) |
 | `token` | dedicated cookie | challenge token |
+| `token_required` | boolean set by an ACL (optional) | false: this request is not expected to carry a token |
 
 HAProxy prerequisite: non-zero `tune.ssl.capture-buffer-size` (otherwise the TLS
 lists are empty). The `(1)` parameter of the `*_bin` functions strips GREASE values.
@@ -87,7 +88,9 @@ they represent. The tool thus stays independent of the protected application.
 
 A second message, `report-response`, sent on the response, carries the HTTP status
 code and the same pair of keys: it makes it possible to count **failures** (401, 403)
-and not just requests.
+and not just requests. It also accepts `outcome` (optional): what the application
+itself said of the action in a response header, `ok`, `failed`, or anything else for a
+step that settles nothing. When present it decides instead of the status (see 11.7).
 
 ## 5. Outputs (variables set by the agent)
 
@@ -138,6 +141,11 @@ recompiling. This is the part that ages fastest.
 - Long lifetime (days) so as not to penalise tabs left open; silent renewal.
 - v1 may be limited to **verifying** a token and measuring who does not have one.
   Issuance with proof of work comes later.
+- Issuance as built: the challenge is itself signed and bound to the fingerprint
+  (`c1.expiry.nonce.bits.binding.signature`), so the agent stores nothing; the work is
+  a SHA-256 of the challenge and a counter starting with `bits` zero bits; the token
+  takes the nonce of the challenge. Still missing: counting per token, without which
+  a token handed around is not seen.
 
 A point of attention measured in production: on a back office, between a third and
 half of legitimate users had not reloaded the page for hours. Requiring the token
@@ -171,6 +179,13 @@ without an observation period would block those users.
 | 2 | Token verification, measuring who does not have one | no |
 | 3 | Blocking thresholds path by path, after measurement | yes, gradual |
 | 4 | Token issuance with proof of work | yes |
+
+Stage 3 needs one more message than planned, `report-denied`: a request that HAProxy
+refuses gets no response from the application, hence no `report-response`, and would
+pass for a request that was answered and did not fail. HAProxy reports it from the
+request side. The agent counts it as neither a failure nor a success, and weighs the
+failures of a fingerprint against the answered requests only: counted as failures,
+refusals would sustain themselves after the attack is over.
 
 Stage 0 tells, within a few days of logs, which signals are worth coding. It was first
 meant to be done purely in configuration; HAProxy 2.8 can only log a fingerprint that
@@ -395,6 +410,8 @@ threshold instead of per rule.
   application** (e.g. `X-Auth-Step: password|code|failed`), removed by HAProxy before
   the response is sent to the client, and failing that an outcome class based on
   `Location`.
+  A first version exists: `report-response` takes an `outcome` argument, `ok`,
+  `failed`, or any other value for a step that settles nothing.
 - **Section 6 (signals)**: the five hard-coded signals become the configuration
   shipped by default, written in this language. No more `w_*` weights in the file.
 - **Section 7 (token)**: confirmed by the test bench (see the pass 2 results):

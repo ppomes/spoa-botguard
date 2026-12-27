@@ -1,13 +1,14 @@
 replay: 203 events, 2 line(s) skipped, 1 out of order
   from ts=1700000000.000 to ts=1700000334.000 (334 s), counters over a window of 300 s
-  responses: 147 failure(s) (401/403), 56 success(es) (2xx/3xx)
+  responses: 147 failure(s), 56 success(es), 0 refused by HAProxy
+  tokens: 0 valid, 0 not valid, 203 absent
   seen: 2 fingerprint(s), 86 address(es), 51 key_a, 1 key_b
 
 score >= 50: 120 of 203 request(s) (59.11 %), first at ts=1700000161.000
   dominant reason: fp_spread 96, key_a_fail 7, key_b_rate 17
   involved: 2 fingerprint(s), 66 address(es), 33 key_a, 1 key_b
   successful traffic that would have been caught:
-    20 request(s) that themselves succeeded (2xx/3xx)
+    20 request(s) that themselves succeeded
     6 address(es) with a success somewhere in the file
     3 key_a with a success somewhere in the file
   fingerprints caught:
@@ -45,7 +46,7 @@ score >= 80: 95 of 203 request(s) (46.80 %), first at ts=1700000167.000
   dominant reason: fp_spread 84, key_b_rate 11
   involved: 2 fingerprint(s), 65 address(es), 32 key_a, 1 key_b
   successful traffic that would have been caught:
-    13 request(s) that themselves succeeded (2xx/3xx)
+    13 request(s) that themselves succeeded
     5 address(es) with a success somewhere in the file
     2 key_a with a success somewhere in the file
   fingerprints caught:

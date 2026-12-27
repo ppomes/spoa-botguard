@@ -27,6 +27,8 @@
 #define BG_MAX_KEY        256u   /* bytes of key_a / key_b taken into account (the rest is ignored) */
 #define BG_MAX_UA         512u   /* bytes of the User-Agent examined */
 #define BG_MAX_TOKEN      256u   /* max length of a token; beyond that: invalid */
+#define BG_MAX_CHALLENGE  160u   /* max length of a challenge; beyond that: invalid */
+#define BG_MAX_SOLUTION   20u    /* max length of the answer to a challenge */
 #define BG_FP_HEX_LEN     32     /* MD5 in hexadecimal (JA3) */
 #define BG_FP_MAX         40     /* max length of the counting fingerprint (ja4ns = 36) */
 
@@ -79,6 +81,11 @@ struct bg_config {
 	/* HMAC secret for tokens (empty = no token is valid) */
 	char     token_secret[128];
 	size_t   token_secret_len;
+
+	/* Issuing tokens against a proof of work */
+	unsigned pow_bits;           /* leading zero bits asked of the digest */
+	unsigned challenge_ttl;      /* seconds given to solve a challenge */
+	unsigned token_ttl;          /* lifetime of an issued token, in seconds */
 };
 
 void bg_config_defaults(struct bg_config *cfg);
@@ -129,6 +136,21 @@ bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
 int  bg_token_mint(const struct bg_config *cfg, const char *fp, uint64_t expires,
                    const char *nonce_hex, char *out, size_t outlen);
 
+/* Challenge: "c1.expiry.nonce.bits.link.signature". The client must find a
+ * solution such that SHA-256("<challenge>.<solution>") starts with <bits> zero
+ * bits. Nothing is stored: the challenge is signed, and bound to the client's
+ * fingerprint like the token.
+ * Makes a challenge from 8 random bytes. Returns the length or -1. */
+int bg_challenge_make(const struct bg_config *cfg, const char *fp, uint64_t wall_now,
+                      const unsigned char nonce[8], char *out, size_t outlen);
+/* Checks a challenge and its solution and, if they hold, mints the token into
+ * out. Returns NULL, or the reason for the refusal (a static string). The
+ * token takes the nonce of the challenge: a solution replayed while the
+ * challenge lasts gives the same client identity, not a new one. */
+const char *bg_challenge_redeem(const struct bg_config *cfg, struct bg_str challenge,
+                                struct bg_str solution, const char *fp, uint64_t wall_now,
+                                char *out, size_t outlen);
+
 /* ------------------------------------------------------------------ */
 /* Engine: counters and score                                         */
 /* ------------------------------------------------------------------ */
@@ -143,6 +165,11 @@ struct bg_request {
 	struct bg_str sigalgs, versions;
 	struct bg_str alpn, http_ver, ua, hdr_names, method, path;
 	struct bg_str key_a, key_b, token;
+	struct bg_str challenge, solution; /* issue-token only */
+	/* Set by "token_required=false": this request is not expected to carry a
+	 * token, so the lack of one adds nothing to its score. The token is
+	 * verified all the same. Absent: a token is expected. */
+	bool          token_optional;
 	/* Replay only (never set from a frame): the counting fingerprint as it
 	 * was logged, used instead of computing one from the TLS fields. */
 	struct bg_str fp_given;
@@ -156,6 +183,7 @@ struct bg_verdict {
 	const char *reason;          /* dominant reason, static string */
 	bool        token_ok;
 	uint32_t    fp_rate, fp_fails, fp_ips;
+	uint32_t    fp_denied;       /* requests of this fingerprint that HAProxy refused */
 	uint32_t    key_a_rate, key_a_fails;
 	uint32_t    key_b_rate;
 };
@@ -165,14 +193,30 @@ struct bg_report {
 	uint8_t       src[16];
 	unsigned      src_len;
 	struct bg_str fp, key_a, key_b;
+	/* What the application says of the action, when HAProxy passes it on:
+	 * "ok" or "failed" decide, any other value means "neither" (a step that
+	 * settles nothing), and an empty one leaves the decision to the status. */
+	struct bg_str outcome;
+	/* The "report-denied" message: HAProxy refused the request, which
+	 * therefore tells nothing (see below). Never set from what the
+	 * application says: an application that answers has answered. */
+	bool          denied;
 };
+
+/* How a response counts: 1 = success, -1 = failure, 0 = neither. Without an
+ * outcome, 2xx/3xx is a success and 401/403 a failure. */
+int bg_report_outcome(const struct bg_report *rep);
 
 struct bg_stats {
 	uint64_t checks, reports, failures_counted;
+	uint64_t denied;             /* reports of a request refused by HAProxy */
 	uint64_t fingerprints;       /* "fingerprint" messages: no counter, no score */
 	uint64_t fp_invalid;         /* check-request or fingerprint with no computable fingerprint */
 	uint64_t evict_fp, evict_key_a, evict_key_b, evict_pair; /* evictions of entries still alive */
 	uint64_t score_ge50, score_ge80;
+	/* check-request by token: valid, present but not valid, absent */
+	uint64_t token_valid, token_invalid, token_absent;
+	uint64_t challenges, tokens_issued, issue_refused;
 };
 
 struct bg_engine;
@@ -190,11 +234,24 @@ void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16]);
 /* mono_now: seconds of a monotonic clock; wall_now: Unix seconds. */
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now);
+/* A refused request ("denied") is neither a success nor a failure: it was
+ * never answered. It is only taken out of the requests against which the
+ * failures of its fingerprint are weighed, so that refusing an attack does not
+ * dilute its failure rate (the refusals would stop at once), and that refusals
+ * are not themselves counted as failures (they would never stop). */
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now);
 /* Fingerprints only: touches no counter and computes no score. Both strings
  * are left empty when the TLS fields do not allow a fingerprint. */
 void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
                     char fp[BG_FP_MAX + 1], char ja3[BG_FP_HEX_LEN + 1]);
+
+/* Token issuing. Both touch no counter. A challenge is left empty when there
+ * is no fingerprint to bind it to, or no secret. bg_issue_token() returns NULL
+ * and the token, or the reason for the refusal. */
+void bg_get_challenge(struct bg_engine *eng, const struct bg_request *req,
+                      char challenge[BG_MAX_CHALLENGE + 1], uint64_t wall_now);
+const char *bg_issue_token(struct bg_engine *eng, const struct bg_request *req,
+                           char token[BG_MAX_TOKEN + 1], uint64_t wall_now);
 
 /* Keyed hash (SipHash-2-4) used by the tables. */
 uint64_t bg_siphash(const uint8_t key[16], const void *data, size_t len);
@@ -224,7 +281,8 @@ struct bg_replay_level {
 
 struct bg_replay_result {
 	uint64_t events, skipped, out_of_order;
-	uint64_t failures, successes;
+	uint64_t failures, successes, denied;
+	uint64_t token_valid, token_invalid, token_absent;
 	double   first_ts, last_ts;
 	unsigned nlevels;
 	struct bg_replay_level lv[BG_REPLAY_MAX_THRESHOLDS];

@@ -144,10 +144,23 @@ def convert(line, opts):
             event.append((name, value))
     if m.group("ver"):
         event.append(("http_ver", m.group("ver")))
-    for name, field in (("alpn", opts.alpn_field), ("token", opts.token_field), ("ua", opts.ua_field)):
+    for name, field in (("outcome", opts.outcome_field), ("alpn", opts.alpn_field),
+                        ("token", opts.token_field), ("ua", opts.ua_field)):
         value = pick(field, None)
+        # In an event file "denied" means refused by HAProxy, which the log
+        # says in a field of its own. An application that answers "denied"
+        # has answered: for the agent that outcome settles nothing.
+        if name == "outcome":
+            if pick(opts.denied_field, None) == "1":
+                value = "denied"
+            elif value == "denied":
+                value = "other"
         if value:
             event.append((name, value))
+    # HAProxy logs a boolean variable as 0 or 1; anything else says nothing
+    required = pick(opts.token_required_field, None)
+    if required in ("0", "1"):
+        event.append(("token_required", required))
     # One request, one line: a control character in a value would break that,
     # or disturb whoever reads the report. Such a line is not converted.
     if any(CONTROL.search(v) for _, v in event):
@@ -172,6 +185,12 @@ def main():
     ap.add_argument("--alpn-field", default="alpn", help="log field holding the ALPN (default: alpn)")
     ap.add_argument("--ua-field", default="ua", help="log field holding the User-Agent (default: ua)")
     ap.add_argument("--token-field", default="token", help="log field holding the token (default: token)")
+    ap.add_argument("--outcome-field", default="outcome",
+                    help="log field holding the outcome announced by the application (default: outcome)")
+    ap.add_argument("--denied-field", default="bg_deny",
+                    help="log field telling, with 1, that HAProxy refused the request (default: bg_deny)")
+    ap.add_argument("--token-required-field", default="token_req",
+                    help="log field telling, with 0, that no token was expected (default: token_req)")
     ap.add_argument("--utc-offset", type=int, default=0, metavar="MINUTES",
                     help="minutes to add to the dates of the log to get UTC (default: 0)")
     opts = ap.parse_args()

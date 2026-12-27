@@ -38,6 +38,9 @@ void bg_config_defaults(struct bg_config *cfg)
 	cfg->w_key_b_rate     = 80;
 	cfg->key_b_rate_min   = 5;
 	cfg->key_b_rate_full  = 20;
+	cfg->pow_bits         = 14;      /* about 16,000 digests: tens of milliseconds in a browser */
+	cfg->challenge_ttl    = 120;
+	cfg->token_ttl        = 7 * 86400;
 }
 
 struct cfg_uint {
@@ -56,6 +59,9 @@ static const struct cfg_uint cfg_uints[] = {
 	CFG_U(fp_spread_exempt, 0, 1),
 	CFG_U(w_ua_incoherent, 0, 100),
 	CFG_U(w_no_token, 0, 100),
+	CFG_U(pow_bits, 0, 32),
+	CFG_U(challenge_ttl, 10, 3600),
+	CFG_U(token_ttl, 60, 90 * 86400),
 	CFG_U(w_key_a_fail, 0, 100),
 	CFG_U(key_a_fail_min, 1, 1000000),
 	CFG_U(key_a_fail_full, 1, 1000000),

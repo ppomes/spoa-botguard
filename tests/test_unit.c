@@ -1063,6 +1063,514 @@ static void test_replay(void)
 	CHECK(r.lv[0].n_key_b == 7 && r.lv[0].by_reason[4] == r.lv[0].hits && r.lv[0].hits > 0);
 }
 
+/* Stage 2: a token that is not expected everywhere, and an outcome announced
+ * by the application instead of being guessed from the status. */
+static unsigned frame_score(struct bg_engine *e, struct bg_conn_state *st, struct fb *f)
+{
+	char out[BG_MAX_REPLY], s[64];
+	size_t outlen;
+	uint64_t iv = 999;
+
+	if (bg_proto_handle(e, st, f->buf, fb_len(f), out, sizeof(out), &outlen, 10, 10) != 0 ||
+	    !ack_find(out, outlen, "score", s, sizeof(s), &iv))
+		return 999;
+	return (unsigned)iv;
+}
+
+static void test_stage2(void)
+{
+	struct bg_config cfg;
+	struct bg_engine *e;
+	struct bg_request r;
+	struct bg_verdict v;
+	struct bg_conn_state st;
+	struct fb f;
+	char tok[BG_MAX_TOKEN], out[BG_MAX_REPLY];
+	size_t outlen;
+	const struct bg_stats *s;
+
+	bg_config_defaults(&cfg);
+	cfg.w_no_token = 30;
+	CHECK(bg_config_set(&cfg, "token_secret", "test-secret") == 0);
+	e = bg_engine_new(&cfg);
+	s = bg_engine_stats(e);
+
+	/* --- token expected or not --- */
+	mkreq(&r, 1, "curl/8", "2.0", "h2", "", "");
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.score == 30 && strcmp(v.reason, "no_token") == 0 && !v.token_ok);
+	r.token_optional = true;
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.score == 0 && strcmp(v.reason, "-") == 0 && !v.token_ok);
+	CHECK(s->token_absent == 2 && s->token_invalid == 0 && s->token_valid == 0);
+	/* a token that is not valid is still reported as such */
+	r.token = S("v1.junk");
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.score == 0 && !v.token_ok && s->token_invalid == 1);
+	r.token_optional = false;
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.score == 30 && s->token_invalid == 2);
+	CHECK(bg_token_mint(&cfg, v.fp, 2000, "0123456789abcdef", tok, sizeof(tok)) > 0);
+	r.token = S(tok);
+	bg_check_request(e, &r, &v, 10, 1000);
+	CHECK(v.score == 0 && v.token_ok && s->token_valid == 1 && s->token_absent == 2);
+
+	/* --- outcome --- */
+	{
+		struct bg_report rep = { .status = 302, .src = { 198, 51, 0, 1 }, .src_len = 4,
+		                         .fp = S(v.fp), .key_a = S("alice") };
+
+		CHECK(bg_report_outcome(&rep) == 1);
+		rep.status = 401; CHECK(bg_report_outcome(&rep) == -1);
+		rep.status = 403; CHECK(bg_report_outcome(&rep) == -1);
+		rep.status = 500; CHECK(bg_report_outcome(&rep) == 0);
+		rep.status = 0;   CHECK(bg_report_outcome(&rep) == 0);
+		rep.status = 302; rep.outcome = S("failed"); CHECK(bg_report_outcome(&rep) == -1);
+		rep.status = 401; rep.outcome = S("ok");     CHECK(bg_report_outcome(&rep) == 1);
+		rep.status = 200; rep.outcome = S("code");   CHECK(bg_report_outcome(&rep) == 0);
+		rep.status = 401; rep.outcome = S("code");   CHECK(bg_report_outcome(&rep) == 0);
+		rep.status = 401; rep.outcome = S("OK");     CHECK(bg_report_outcome(&rep) == 0);
+		rep.status = 401; rep.outcome = S("failedx"); CHECK(bg_report_outcome(&rep) == 0);
+
+		/* the same redirect whether the password is right or wrong: only the
+		 * outcome tells */
+		mkreq(&r, 1, "curl/8", "2.0", "h2", "alice", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_fails == 0 && v.key_a_fails == 0 && v.src_ok == 0);
+		rep.status = 302; rep.outcome = S("failed");
+		bg_report_response(e, &rep, 10);
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_fails == 1 && v.key_a_fails == 1 && v.src_ok == 0);
+		rep.outcome = S("code");                 /* an intermediate step: neither */
+		bg_report_response(e, &rep, 10);
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_fails == 1 && v.key_a_fails == 1 && v.src_ok == 0);
+		rep.status = 401; rep.outcome = S("ok"); /* the outcome wins over the status */
+		bg_report_response(e, &rep, 10);
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_fails == 1 && v.key_a_fails == 1 && v.src_ok == 1);
+		CHECK(s->failures_counted == 1);
+	}
+	bg_engine_free(e);
+
+	/* --- the same, through frames --- */
+	e = bg_engine_new(&cfg);
+	s = bg_engine_stats(e);
+	bg_conn_state_init(&st);
+	fb_hello(&f, 0);
+	CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+
+#define TOKEN_REQUIRED_FRAME(sid, arg) do { \
+	fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, (sid), 1); \
+	fb_msg(&f, "check-request", 2); \
+	fb_ip4(&f, "src", "198.51.100.7"); \
+	arg; \
+} while (0)
+	TOKEN_REQUIRED_FRAME(1, fb_bool(&f, "token_required", 1));
+	CHECK(frame_score(e, &st, &f) == 30);
+	TOKEN_REQUIRED_FRAME(2, fb_bool(&f, "token_required", 0));
+	CHECK(frame_score(e, &st, &f) == 0);
+	TOKEN_REQUIRED_FRAME(3, fb_int(&f, "token_required", 0));
+	CHECK(frame_score(e, &st, &f) == 0);
+	TOKEN_REQUIRED_FRAME(4, fb_int(&f, "token_required", 1));
+	CHECK(frame_score(e, &st, &f) == 30);
+	/* a string is not a boolean: the token stays expected */
+	TOKEN_REQUIRED_FRAME(5, fb_str(&f, "token_required", "0"));
+	CHECK(frame_score(e, &st, &f) == 30);
+	TOKEN_REQUIRED_FRAME(6, fb_str(&f, "ua", "curl/8"));       /* absent: expected */
+	CHECK(frame_score(e, &st, &f) == 30);
+#undef TOKEN_REQUIRED_FRAME
+	CHECK(s->token_absent == 6);
+
+	fb_check(&f, 7, "198.51.100.7", "curl/8", "2.0", "h2", "alice", "", "");
+	CHECK(frame_score(e, &st, &f) == 30);
+	{
+		char fp[64], sv[64];
+		uint64_t iv = 0;
+
+		bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10);
+		CHECK(ack_find(out, outlen, "fp", fp, sizeof(fp), &iv));
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 8, 2);
+		fb_msg(&f, "report-response", 5);
+		fb_ip4(&f, "src", "198.51.100.7");
+		fb_int(&f, "status", 302);
+		fb_str(&f, "fp", fp);
+		fb_str(&f, "key_a", "alice");
+		fb_str(&f, "outcome", "failed");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		fb_check(&f, 9, "198.51.100.7", "curl/8", "2.0", "h2", "alice", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 0);
+		/* an outcome that is not a string is ignored: the status decides */
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 10, 2);
+		fb_msg(&f, "report-response", 5);
+		fb_ip4(&f, "src", "198.51.100.7");
+		fb_int(&f, "status", 200);
+		fb_str(&f, "fp", fp);
+		fb_str(&f, "key_a", "alice");
+		fb_int(&f, "outcome", 1);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		fb_check(&f, 11, "198.51.100.7", "curl/8", "2.0", "h2", "alice", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 1);
+	}
+	/* report-denied: neither a failure nor a success, whatever is sent with it */
+	{
+		char fp[64], sv[64];
+		uint64_t iv = 0;
+		uint64_t before = s->denied;
+
+		fb_check(&f, 20, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "fp", fp, sizeof(fp), &iv));
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 0);
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 21, 2);
+		fb_msg(&f, "report-denied", 5);
+		fb_ip4(&f, "src", "198.51.100.9");
+		fb_int(&f, "status", 200);
+		fb_str(&f, "fp", fp);
+		fb_str(&f, "key_a", "bob");
+		fb_str(&f, "outcome", "ok");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(outlen == 4 + 7 && s->denied == before + 1);
+		fb_check(&f, 22, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 0);
+		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 0);
+		CHECK(ack_find(out, outlen, "fp_denied", sv, sizeof(sv), &iv) && iv == 1);
+	}
+	bg_engine_free(e);
+
+	/* --- refusals and the spread signal --- */
+	{
+		struct bg_report den = { .denied = true };
+		struct bg_config plain;
+		unsigned i;
+
+		bg_config_defaults(&plain);
+		e = bg_engine_new(&plain);
+		s = bg_engine_stats(e);
+		/* an attack: 60 addresses, every answer a failure */
+		for (i = 1; i <= 60; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			fail_report(e, &v, "", 10);
+		}
+		CHECK(v.score == 80 && strcmp(v.reason, "fp_spread") == 0);
+		den.fp = S(v.fp);
+		/* refused from then on, 500 times: the signal holds, where 500
+		 * unreported requests would have diluted the failures below 50 % */
+		for (i = 61; i <= 560; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			CHECK(v.score == 80);
+			bg_report_response(e, &den, 10);
+		}
+		CHECK(v.fp_denied == 499 && v.fp_fails == 60 && s->denied == 500 && s->failures_counted == 60);
+		/* the refusals are not failures either: once the attack has stopped
+		 * and a share of the requests is let through and succeeds, the
+		 * signal goes away, however many refusals there were */
+		for (i = 600; i <= 700; i++) {
+			struct bg_report ok = { .status = 200, .fp = den.fp };
+
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			bg_report_response(e, &ok, 10);
+		}
+		CHECK(v.score == 0 && v.fp_fails == 60);
+		bg_engine_free(e);
+
+		/* everything refused and nothing answered any more: the signal
+		 * lasts as long as the answered failures stay in the window */
+		e = bg_engine_new(&plain);
+		for (i = 1; i <= 60; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			fail_report(e, &v, "", 10);
+		}
+		for (i = 61; i <= 100; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10 + plain.window_secs / 2, 1000);
+			CHECK(v.score == 80);
+			bg_report_response(e, &den, 10 + plain.window_secs / 2);
+		}
+		mkreq(&r, 101, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10 + plain.window_secs + plain.window_secs / 6 + 1, 1000);
+		CHECK(v.fp_fails == 0 && v.fp_denied == 40 && v.score == 0);
+		bg_engine_free(e);
+
+		/* an application that answers "denied" has answered: that is an
+		 * outcome like any other that settles nothing, not a refusal */
+		e = bg_engine_new(&plain);
+		s = bg_engine_stats(e);
+		for (i = 1; i <= 10; i++) {
+			struct bg_report app = { .status = 200, .outcome = S("denied") };
+
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			app.fp = S(v.fp);
+			bg_report_response(e, &app, 10);
+		}
+		mkreq(&r, 11, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_denied == 0 && v.fp_rate == 11 && s->denied == 0 && s->failures_counted == 0);
+		bg_engine_free(e);
+
+		/* a refusal reported just after the slot has turned is counted with
+		 * its request, in the slot before, and expires with it */
+		e = bg_engine_new(&plain);
+		mkreq(&r, 1, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, plain.window_secs / 6 - 1, 1000);
+		den.fp = S(v.fp);
+		bg_report_response(e, &den, plain.window_secs / 6);
+		mkreq(&r, 2, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, plain.window_secs / 6, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 1);
+		bg_check_request(e, &r, &v, plain.window_secs, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 0);
+		/* and in its own slot otherwise */
+		bg_report_response(e, &den, plain.window_secs);
+		bg_check_request(e, &r, &v, plain.window_secs + plain.window_secs / 6, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 1);
+		/* a denied report for an unknown fingerprint creates nothing */
+		den.fp = S("unknown-fingerprint");
+		bg_report_response(e, &den, 10);
+		den.fp = S("");
+		bg_report_response(e, &den, 10);
+		bg_engine_free(e);
+	}
+
+	/* --- and in a replay --- */
+	{
+		struct bg_replay_result rr;
+
+		CHECK(replay_text(&cfg,
+		      "ts=100 src=192.0.2.1 fp=abc key_a=alice status=302 outcome=failed\n"
+		      "ts=101 src=192.0.2.1 fp=abc key_a=alice status=302 outcome=code token_required=0\n"
+		      "ts=102 src=192.0.2.1 fp=abc key_a=alice outcome=ok token=v1.junk\n"
+		      "ts=103 src=192.0.2.1 fp=abc key_a=alice status=302 outcome=\n"
+		      "ts=104 src=192.0.2.1 fp=abc token_required=2\n", 30, 0, &rr) == 0);
+		CHECK(rr.events == 4 && rr.skipped == 1);
+		CHECK(rr.failures == 1 && rr.successes == 2);
+		CHECK(rr.token_absent == 3 && rr.token_invalid == 1 && rr.token_valid == 0);
+		CHECK(rr.lv[0].hits == 3);     /* every event but the one that expects no token */
+	}
+}
+
+/* Stage 4: a token issued against a proof of work, with nothing stored. */
+#include <openssl/evp.h>
+
+/* Brute-force answer to a challenge of <bits> bits; false if none below 2^24. */
+static bool solve(const char *challenge, unsigned bits, char sol[BG_MAX_SOLUTION + 1])
+{
+	char work[BG_MAX_CHALLENGE + 2 + BG_MAX_SOLUTION];
+	unsigned char d[EVP_MAX_MD_SIZE];
+	unsigned int dl;
+
+	for (unsigned n = 0; n < (1u << 24); n++) {
+		int len = snprintf(work, sizeof(work), "%s.%u", challenge, n);
+		unsigned i;
+
+		EVP_Digest(work, (size_t)len, d, &dl, EVP_sha256(), NULL);
+		for (i = 0; i < bits; i++)
+			if (d[i / 8] & (0x80u >> (i % 8)))
+				break;
+		if (i == bits) {
+			snprintf(sol, BG_MAX_SOLUTION + 1, "%u", n);
+			return true;
+		}
+	}
+	return false;
+}
+
+/* A solution that does not answer the challenge. */
+static bool unsolve(const char *challenge, unsigned bits, char sol[BG_MAX_SOLUTION + 1])
+{
+	char work[BG_MAX_CHALLENGE + 2 + BG_MAX_SOLUTION];
+	unsigned char d[EVP_MAX_MD_SIZE];
+	unsigned int dl;
+
+	for (unsigned n = 0; n < 1000; n++) {
+		int len = snprintf(work, sizeof(work), "%s.%u", challenge, n);
+
+		EVP_Digest(work, (size_t)len, d, &dl, EVP_sha256(), NULL);
+		for (unsigned i = 0; i < bits; i++)
+			if (d[i / 8] & (0x80u >> (i % 8))) {
+				snprintf(sol, BG_MAX_SOLUTION + 1, "%u", n);
+				return true;
+			}
+	}
+	return false;
+}
+
+static void fb_tls_msg(struct fb *f, uint64_t sid, const char *msg, const char *alpn, unsigned extra)
+{
+	fb_init(f, SPOE_FRM_T_HAPROXY_NOTIFY, sid, 1);
+	fb_msg(f, msg, 7 + extra);
+	fb_int(f, "tls_ver", 771);
+	fb_str(f, "tls_ciphers", T_CIPHERS);
+	fb_str(f, "tls_exts", T_EXTS);
+	fb_str(f, "tls_groups", T_GROUPS);
+	fb_str(f, "tls_ecfmt", "0-1-2");
+	fb_str(f, "tls_proto", "TLSv1.3");
+	fb_str(f, "alpn", alpn);
+}
+
+static void test_challenge(void)
+{
+	static const unsigned char nonce[8] = { 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef };
+	const char *fp = "t13d1516h2_8daaf6152771_02713d6af862", *other = "t13i301100_1d37bd780c83_3142aac3dc2f";
+	struct bg_config cfg;
+	char ch[BG_MAX_CHALLENGE + 1], bad[BG_MAX_CHALLENGE + 1], sol[BG_MAX_SOLUTION + 1], nosol[BG_MAX_SOLUTION + 1];
+	char tok[BG_MAX_TOKEN + 1], tok2[BG_MAX_TOKEN + 1];
+	const char *why;
+	int n;
+
+	bg_config_defaults(&cfg);
+	CHECK(cfg.pow_bits == 14 && cfg.challenge_ttl == 120 && cfg.token_ttl == 7 * 86400);
+	CHECK(bg_config_set(&cfg, "pow_bits", "33") == -1 && bg_config_set(&cfg, "challenge_ttl", "5") == -1);
+	CHECK(bg_config_set(&cfg, "token_ttl", "3600") == 0 && cfg.token_ttl == 3600);
+	CHECK(bg_config_set(&cfg, "pow_bits", "10") == 0);
+
+	/* no secret: no challenge, no token */
+	CHECK(bg_challenge_make(&cfg, fp, 1000, nonce, ch, sizeof(ch)) == -1);
+	CHECK(bg_config_set(&cfg, "token_secret", "test-secret") == 0);
+	CHECK(bg_challenge_make(&cfg, "", 1000, nonce, ch, sizeof(ch)) == -1);
+	CHECK(bg_challenge_make(&cfg, fp, 1000, nonce, ch, 50) == -1);
+	n = bg_challenge_make(&cfg, fp, 1000, nonce, ch, sizeof(ch));
+	CHECK(n > 0 && (size_t)n == strlen(ch) && (size_t)n <= BG_MAX_CHALLENGE);
+	CHECK(strncmp(ch, "c1.1120.0123456789abcdef.10.", 28) == 0);
+	CHECK(solve(ch, 10, sol) && unsolve(ch, 10, nosol));
+
+	/* the work done: a token, valid for this client and for token_ttl */
+	why = bg_challenge_redeem(&cfg, S(ch), S(sol), fp, 1010, tok, sizeof(tok));
+	CHECK(why == NULL);
+	CHECK(strncmp(tok, "v1.4610.0123456789abcdef.", 25) == 0);
+	CHECK(bg_token_verify(&cfg, S(tok), fp, 4609) && !bg_token_verify(&cfg, S(tok), fp, 4610));
+	CHECK(!bg_token_verify(&cfg, S(tok), other, 1010));
+	/* replayed: the same token, not another identity */
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S(sol), fp, 1010, tok2, sizeof(tok2)) == NULL &&
+	      strcmp(tok, tok2) == 0);
+
+#define REFUSED(c, s, f, now, reason) do { \
+	why = bg_challenge_redeem(&cfg, (c), (s), (f), (now), tok2, sizeof(tok2)); \
+	CHECK(why != NULL && strcmp(why, (reason)) == 0); \
+} while (0)
+	REFUSED(S(ch), S(nosol), fp, 1010, "bad_solution");
+	REFUSED(S(ch), S(""), fp, 1010, "bad_solution");
+	REFUSED(S(ch), S("123456789012345678901"), fp, 1010, "bad_solution");
+	REFUSED(S(ch), S("12 4"), fp, 1010, "bad_solution");
+	REFUSED(S(ch), S("AB"), fp, 1010, "bad_solution");
+	REFUSED(S(ch), S(sol), fp, 1120, "expired");
+	REFUSED(S(ch), S(sol), other, 1010, "other_client");
+	REFUSED(S(ch), S(sol), "", 1010, "no_fingerprint");
+	REFUSED(S(""), S(sol), fp, 1010, "bad_challenge");
+	REFUSED(S(tok), S(sol), fp, 1010, "bad_challenge");     /* a token is not a challenge */
+	CHECK(!bg_token_verify(&cfg, S(ch), fp, 1010));           /* nor a challenge a token */
+	for (int i = 0; i < n; i++) {                             /* any tampering is refused */
+		memcpy(bad, ch, (size_t)n + 1);
+		bad[i] = bad[i] == '1' ? '2' : '1';
+		CHECK(bg_challenge_redeem(&cfg, S(bad), S(sol), fp, 1010, tok2, sizeof(tok2)) != NULL);
+	}
+	for (int i = 0; i < n; i++) {                             /* and so is any truncation */
+		struct bg_str t = { ch, (size_t)i };
+		CHECK(bg_challenge_redeem(&cfg, t, S(sol), fp, 1010, tok2, sizeof(tok2)) != NULL);
+	}
+	{
+		static char huge[BG_MAX_CHALLENGE + 50];
+
+		memset(huge, '.', sizeof(huge) - 1);
+		REFUSED(S(huge), S(sol), fp, 1010, "bad_challenge");
+	}
+	/* the difficulty is the one signed in the challenge, not the current one */
+	cfg.pow_bits = 0;
+	CHECK(bg_challenge_redeem(&cfg, S(ch), S(nosol), fp, 1010, tok2, sizeof(tok2)) != NULL);
+	n = bg_challenge_make(&cfg, fp, 1000, nonce, bad, sizeof(bad));
+	CHECK(n > 0 && bg_challenge_redeem(&cfg, S(bad), S("0"), fp, 1010, tok2, sizeof(tok2)) == NULL);
+	cfg.pow_bits = 10;
+	bg_config_set(&cfg, "token_secret", "other-secret");
+	REFUSED(S(ch), S(sol), fp, 1010, "bad_challenge");
+	cfg.token_secret_len = 0;
+	REFUSED(S(ch), S(sol), fp, 1010, "no_secret");
+#undef REFUSED
+
+	/* --- through frames: challenge, token, then a scored request --- */
+	{
+		struct bg_engine *e;
+		struct bg_conn_state st;
+		struct fb f;
+		char out[BG_MAX_REPLY], c1[BG_MAX_CHALLENGE + 1], c2[BG_MAX_CHALLENGE + 1], sv[BG_MAX_TOKEN + 1];
+		size_t outlen;
+		uint64_t iv = 0;
+		const struct bg_stats *stt;
+
+		bg_config_defaults(&cfg);
+		cfg.pow_bits = 8;
+		cfg.w_no_token = 30;
+		bg_config_set(&cfg, "token_secret", "test-secret");
+		e = bg_engine_new(&cfg);
+		stt = bg_engine_stats(e);
+		bg_conn_state_init(&st);
+		fb_hello(&f, 0);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+
+		fb_tls_msg(&f, 1, "get-challenge", "h2", 0);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "challenge", c1, sizeof(c1), &iv) && strncmp(c1, "c1.1120.", 8) == 0);
+		CHECK(ack_scope(out, outlen, "challenge") == SPOE_SCOPE_TXN);
+		CHECK(!ack_find(out, outlen, "score", sv, sizeof(sv), &iv));
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "challenge", c2, sizeof(c2), &iv) && strcmp(c1, c2) != 0); /* random nonce */
+		CHECK(stt->challenges == 2 && stt->checks == 0);
+
+		/* no TLS field: nothing to bind a challenge to, nothing is set */
+		fb_init(&f, SPOE_FRM_T_HAPROXY_NOTIFY, 2, 1);
+		fb_msg(&f, "get-challenge", 0);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK((unsigned char)out[4] == SPOE_FRM_T_AGENT_ACK && !ack_find(out, outlen, "challenge", sv, sizeof(sv), &iv));
+
+		CHECK(solve(c1, 8, sol) && unsolve(c1, 8, nosol));
+		fb_tls_msg(&f, 3, "issue-token", "h2", 2);
+		fb_str(&f, "challenge", c1);
+		fb_str(&f, "solution", nosol);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(!ack_find(out, outlen, "token", sv, sizeof(sv), &iv));
+		CHECK(ack_find(out, outlen, "issue_err", sv, sizeof(sv), &iv) && strcmp(sv, "bad_solution") == 0);
+		/* solved from another TLS stack (here: another ALPN) */
+		fb_tls_msg(&f, 4, "issue-token", "http/1.1", 2);
+		fb_str(&f, "challenge", c1);
+		fb_str(&f, "solution", sol);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "issue_err", sv, sizeof(sv), &iv) && strcmp(sv, "other_client") == 0);
+		/* nothing sent at all */
+		fb_tls_msg(&f, 5, "issue-token", "h2", 0);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "issue_err", sv, sizeof(sv), &iv) && strcmp(sv, "bad_challenge") == 0);
+		CHECK(stt->issue_refused == 3 && stt->tokens_issued == 0);
+
+		fb_tls_msg(&f, 6, "issue-token", "h2", 2);
+		fb_str(&f, "challenge", c1);
+		fb_str(&f, "solution", sol);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(!ack_find(out, outlen, "issue_err", sv, sizeof(sv), &iv));
+		CHECK(ack_find(out, outlen, "token_ttl", sv, sizeof(sv), &iv) && iv == 7 * 86400);
+		CHECK(ack_find(out, outlen, "token", sv, sizeof(sv), &iv) && strncmp(sv, "v1.", 3) == 0);
+		CHECK(stt->tokens_issued == 1);
+
+		/* the issued token is accepted on a scored request of the same client */
+		fb_check(&f, 7, "198.51.100.7", "curl/8", "2.0", "h2", "", "", sv);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "token_ok", c2, sizeof(c2), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "score", c2, sizeof(c2), &iv) && iv == 0);
+		fb_check(&f, 8, "198.51.100.7", "curl/8", "1.1", "http/1.1", "", "", sv);
+		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 1000) == 0);
+		CHECK(ack_find(out, outlen, "token_ok", c2, sizeof(c2), &iv) && iv == 0);
+		bg_engine_free(e);
+	}
+}
+
 int main(void)
 {
 #define RUN(t) do { printf("%s\n", #t); t(); } while (0)
@@ -1082,6 +1590,8 @@ int main(void)
 	RUN(test_proto);
 	RUN(test_fingerprint_msg);
 	RUN(test_replay);
+	RUN(test_stage2);
+	RUN(test_challenge);
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures ? 1 : 0;
 }

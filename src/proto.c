@@ -211,6 +211,8 @@ static void fill_request(struct bg_request *req, const char *name, uint64_t nlen
 		{ "key_a",       offsetof(struct bg_request, key_a) },
 		{ "key_b",       offsetof(struct bg_request, key_b) },
 		{ "token",       offsetof(struct bg_request, token) },
+		{ "challenge",   offsetof(struct bg_request, challenge) },
+		{ "solution",    offsetof(struct bg_request, solution) },
 	};
 
 	if (name_is(name, nlen, "src")) {
@@ -228,6 +230,16 @@ static void fill_request(struct bg_request *req, const char *name, uint64_t nlen
 	}
 	if (name_is(name, nlen, "tls_ver")) {
 		req->has_tls_ver = arg_int(type, d, &req->tls_ver);
+		return;
+	}
+	if (name_is(name, nlen, "token_required")) {
+		int64_t n;
+
+		/* a boolean, or an integer; anything else leaves the token expected */
+		if (type == SPOE_DATA_T_BOOL)
+			req->token_optional = !d->boolean;
+		else if (type != SPOE_DATA_T_STR && arg_int(type, d, &n))
+			req->token_optional = n == 0;
 		return;
 	}
 	for (size_t i = 0; i < sizeof(strs) / sizeof(strs[0]); i++) {
@@ -252,6 +264,8 @@ static void fill_report(struct bg_report *rep, const char *name, uint64_t nlen,
 		arg_str(type, d, &rep->key_a);
 	else if (name_is(name, nlen, "key_b"))
 		arg_str(type, d, &rep->key_b);
+	else if (name_is(name, nlen, "outcome"))
+		arg_str(type, d, &rep->outcome);
 }
 
 /* ------------------------------------------------------------------ */
@@ -376,14 +390,19 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 		unsigned nargs;
 		struct bg_request req;
 		struct bg_report rep;
-		int kind; /* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint */
+		/* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint,
+		 * 4 get-challenge, 5 issue-token, 6 report-denied */
+		int kind;
 
 		if (spoe_decode_buffer(&p, end, &mname, &mlen) == -1 || mlen == 0 || p >= end)
 			goto invalid;
 		nargs = (unsigned char)*p++;
 		kind = name_is(mname, mlen, "check-request") ? 1 :
 		       name_is(mname, mlen, "report-response") ? 2 :
-		       name_is(mname, mlen, "fingerprint") ? 3 : 0;
+		       name_is(mname, mlen, "fingerprint") ? 3 :
+		       name_is(mname, mlen, "get-challenge") ? 4 :
+		       name_is(mname, mlen, "issue-token") ? 5 :
+		       name_is(mname, mlen, "report-denied") ? 6 : 0;
 		memset(&req, 0, sizeof(req));
 		memset(&rep, 0, sizeof(rep));
 
@@ -398,10 +417,10 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			memset(&d, 0, sizeof(d));
 			if (spoe_decode_data(&p, end, &d, &type) == -1)
 				goto invalid;
-			if (kind == 1 || kind == 3)
-				fill_request(&req, aname, alen, type, &d);
-			else if (kind == 2)
+			if (kind == 2 || kind == 6)
 				fill_report(&rep, aname, alen, type, &d);
+			else if (kind != 0)
+				fill_request(&req, aname, alen, type, &d);
 		}
 
 		if (kind == 1) {
@@ -416,6 +435,7 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			w_setvar_bool(&w, "token_ok", v.token_ok);
 			w_setvar_u32(&w, "fp_rate", v.fp_rate);
 			w_setvar_u32(&w, "fp_fails", v.fp_fails);
+			w_setvar_u32(&w, "fp_denied", v.fp_denied);
 			w_setvar_u32(&w, "fp_ips", v.fp_ips);
 			w_setvar_u32(&w, "key_a_rate", v.key_a_rate);
 			w_setvar_u32(&w, "key_a_fails", v.key_a_fails);
@@ -430,6 +450,14 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 				        ip, v.fp[0] ? v.fp : "-", v.ja3[0] ? v.ja3 : "-", v.score, v.reason, v.fp_rate, v.fp_fails, v.fp_ips);
 			}
 		} else if (kind == 2) {
+			bg_report_response(eng, &rep, mono_now);
+		} else if (kind == 6) {
+			/* A request that HAProxy refused never gets a response from
+			 * the application. The agent has to know, or the refused
+			 * requests would pass for answered ones that did not fail. */
+			rep.outcome = (struct bg_str){ "", 0 };
+			rep.denied = true;
+			rep.status = 0;
 			bg_report_response(eng, &rep, mono_now);
 		} else if (kind == 3) {
 			/* Stage 0: the fingerprints and nothing else. They are a
@@ -446,6 +474,29 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 				w_setvar_scoped_str(&w, SPOE_SCOPE_SESS, "ja3", ja3);
 			if (bg_debug)
 				fprintf(stderr, "fingerprint fp=%s ja3=%s\n", fp[0] ? fp : "-", ja3[0] ? ja3 : "-");
+		} else if (kind == 4) {
+			/* Nothing is set when no challenge can be made (no
+			 * fingerprint, no secret): "-m found" tells in HAProxy. */
+			char challenge[BG_MAX_CHALLENGE + 1];
+
+			bg_get_challenge(eng, &req, challenge, wall_now);
+			if (challenge[0])
+				w_setvar_str(&w, "challenge", challenge);
+			if (bg_debug)
+				fprintf(stderr, "get-challenge %s\n", challenge[0] ? "made" : "none");
+		} else if (kind == 5) {
+			/* Either the token and its lifetime, or the reason. */
+			char token[BG_MAX_TOKEN + 1];
+			const char *why = bg_issue_token(eng, &req, token, wall_now);
+
+			if (!why) {
+				w_setvar_str(&w, "token", token);
+				w_setvar_u32(&w, "token_ttl", bg_engine_config(eng)->token_ttl);
+			} else {
+				w_setvar_str(&w, "issue_err", why);
+			}
+			if (bg_debug)
+				fprintf(stderr, "issue-token %s\n", why ? why : "issued");
 		}
 	}
 	if (w_finish(&w, out, outlen) != 0)

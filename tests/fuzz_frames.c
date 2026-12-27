@@ -16,12 +16,25 @@ static uint64_t rnd(void)
 	return rng_state;
 }
 
+/* The seven TLS arguments of a ClientHello, as in the messages that only
+ * need a fingerprint. */
+static void tls_args(struct fb *f)
+{
+	fb_int(f, "tls_ver", 771);
+	fb_str(f, "tls_ciphers", T_CIPHERS);
+	fb_str(f, "tls_exts", T_EXTS);
+	fb_str(f, "tls_groups", T_GROUPS);
+	fb_str(f, "tls_ecfmt", "0-1-2");
+	fb_str(f, "tls_proto", "TLSv1.3");
+	fb_str(f, "alpn", "h2");
+}
+
 int main(int argc, char **argv)
 {
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 10) : 100000;
 	struct bg_config cfg;
 	struct bg_engine *e;
-	struct fb seeds[5];
+	struct fb seeds[7];
 	char out[BG_MAX_REPLY];
 	unsigned long acks = 0, discons = 0, closes = 0;
 
@@ -38,18 +51,36 @@ int main(int argc, char **argv)
 	fb_str(&seeds[3], "message", "bye");
 	fb_init(&seeds[4], SPOE_FRM_T_HAPROXY_NOTIFY, 7, 1);
 	fb_msg(&seeds[4], "fingerprint", 7);
-	fb_int(&seeds[4], "tls_ver", 771);
-	fb_str(&seeds[4], "tls_ciphers", T_CIPHERS);
-	fb_str(&seeds[4], "tls_exts", T_EXTS);
-	fb_str(&seeds[4], "tls_groups", T_GROUPS);
-	fb_str(&seeds[4], "tls_ecfmt", "0-1-2");
-	fb_str(&seeds[4], "tls_proto", "TLSv1.3");
-	fb_str(&seeds[4], "alpn", "h2");
+	tls_args(&seeds[4]);
+	/* token issuing: a challenge request, then a challenge that holds (made
+	 * for this very ClientHello, with no work asked) and its solution */
+	fb_init(&seeds[5], SPOE_FRM_T_HAPROXY_NOTIFY, 8, 1);
+	fb_msg(&seeds[5], "get-challenge", 7);
+	tls_args(&seeds[5]);
+	{
+		struct bg_request rq = { .has_tls_ver = true, .tls_ver = 771,
+			.ciphers = { T_CIPHERS, strlen(T_CIPHERS) }, .exts = { T_EXTS, strlen(T_EXTS) },
+			.groups = { T_GROUPS, strlen(T_GROUPS) }, .ecfmt = { "0-1-2", 5 },
+			.tls_proto = { "TLSv1.3", 7 }, .alpn = { "h2", 2 } };
+		static const unsigned char nonce[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+		char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1], challenge[BG_MAX_CHALLENGE + 1];
+		struct bg_config easy = cfg;
+
+		easy.pow_bits = 0;
+		bg_fingerprint(e, &rq, fp, ja3);
+		if (bg_challenge_make(&easy, fp, 1000, nonce, challenge, sizeof(challenge)) < 0)
+			return 1;
+		fb_init(&seeds[6], SPOE_FRM_T_HAPROXY_NOTIFY, 9, 1);
+		fb_msg(&seeds[6], "issue-token", 9);
+		tls_args(&seeds[6]);
+		fb_str(&seeds[6], "challenge", challenge);
+		fb_str(&seeds[6], "solution", "0");
+	}
 
 	for (unsigned long it = 0; it < iters; it++) {
 		struct bg_conn_state st;
 		/* exact-size heap copy: any read overrun is caught by ASan */
-		const struct fb *seed = &seeds[rnd() % 5];
+		const struct fb *seed = &seeds[rnd() % 7];
 		size_t len = fb_len(seed), outlen;
 		char *frame;
 		int ret;
@@ -86,8 +117,11 @@ int main(int argc, char **argv)
 		if (outlen > sizeof(out)) { fprintf(stderr, "reply too long\n"); return 1; }
 		free(frame);
 	}
-	printf("fuzz: %lu frames, %lu normal replies, %lu DISCONNECT, %lu closes, checks=%llu\n",
-	       iters, acks, discons, closes, (unsigned long long)bg_engine_stats(e)->checks);
+	printf("fuzz: %lu frames, %lu normal replies, %lu DISCONNECT, %lu closes, checks=%llu, "
+	       "tokens issued=%llu refused=%llu\n",
+	       iters, acks, discons, closes, (unsigned long long)bg_engine_stats(e)->checks,
+	       (unsigned long long)bg_engine_stats(e)->tokens_issued,
+	       (unsigned long long)bg_engine_stats(e)->issue_refused);
 	bg_engine_free(e);
 	return 0;
 }

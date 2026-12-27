@@ -213,3 +213,112 @@ bool bg_token_verify(const struct bg_config *cfg, struct bg_str token,
 		return false;
 	return CRYPTO_memcmp(link, token.p + dots[2] + 1, TOKEN_LINK_HEX) == 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Challenge (proof of work)                                          */
+/* ------------------------------------------------------------------ */
+#define CHALLENGE_NONCE_HEX 16
+
+int bg_challenge_make(const struct bg_config *cfg, const char *fp, uint64_t wall_now,
+                      const unsigned char nonce[8], char *out, size_t outlen)
+{
+	char link[TOKEN_LINK_HEX + 1], sig[TOKEN_SIG_HEX + 1], nonce_hex[CHALLENGE_NONCE_HEX + 1];
+	int n;
+
+	if (cfg->token_secret_len == 0 || fp[0] == '\0' || token_link(fp, link) != 0)
+		return -1;
+	to_hex(nonce, 8, nonce_hex);
+	n = snprintf(out, outlen, "c1.%llu.%s.%u.%s", (unsigned long long)(wall_now + cfg->challenge_ttl),
+	             nonce_hex, cfg->pow_bits, link);
+	if (n < 0 || (size_t)n + 1 + TOKEN_SIG_HEX + 1 > outlen)
+		return -1;
+	if (token_sign(cfg, out, (size_t)n, sig) != 0)
+		return -1;
+	out[n] = '.';
+	memcpy(out + n + 1, sig, TOKEN_SIG_HEX + 1);
+	return n + 1 + TOKEN_SIG_HEX;
+}
+
+/* Decimal field [b, e) of at most <maxlen> digits; false if it is not one. */
+static bool field_uint(const char *p, size_t b, size_t e, size_t maxlen, uint64_t *out)
+{
+	uint64_t v = 0;
+
+	if (e <= b || e - b > maxlen)
+		return false;
+	for (size_t i = b; i < e; i++) {
+		if (p[i] < '0' || p[i] > '9')
+			return false;
+		v = v * 10 + (uint64_t)(p[i] - '0');
+	}
+	*out = v;
+	return true;
+}
+
+const char *bg_challenge_redeem(const struct bg_config *cfg, struct bg_str challenge,
+                                struct bg_str solution, const char *fp, uint64_t wall_now,
+                                char *out, size_t outlen)
+{
+	char sig[TOKEN_SIG_HEX + 1], link[TOKEN_LINK_HEX + 1], nonce_hex[CHALLENGE_NONCE_HEX + 1];
+	char work[BG_MAX_CHALLENGE + 1 + BG_MAX_SOLUTION];
+	unsigned char digest[EVP_MAX_MD_SIZE];
+	unsigned int dlen = 0;
+	size_t dots[5], ndots = 0, body_len;
+	uint64_t exp = 0, bits = 0;
+
+	if (cfg->token_secret_len == 0)
+		return "no_secret";
+	if (fp[0] == '\0')
+		return "no_fingerprint";
+	if (challenge.len < 8 || challenge.len > BG_MAX_CHALLENGE)
+		return "bad_challenge";
+	for (size_t i = 0; i < challenge.len; i++) {
+		if (challenge.p[i] == '.') {
+			if (ndots == 5)
+				return "bad_challenge";
+			dots[ndots++] = i;
+		}
+	}
+	if (ndots != 5 || dots[0] != 2 || challenge.p[0] != 'c' || challenge.p[1] != '1')
+		return "bad_challenge";
+
+	/* signature first, in constant time: nothing else is parsed before that */
+	body_len = dots[4];
+	if (challenge.len - body_len - 1 != TOKEN_SIG_HEX ||
+	    token_sign(cfg, challenge.p, body_len, sig) != 0 ||
+	    CRYPTO_memcmp(sig, challenge.p + body_len + 1, TOKEN_SIG_HEX) != 0)
+		return "bad_challenge";
+
+	if (!field_uint(challenge.p, dots[0] + 1, dots[1], 12, &exp) ||
+	    dots[2] - dots[1] - 1 != CHALLENGE_NONCE_HEX ||
+	    !field_uint(challenge.p, dots[2] + 1, dots[3], 2, &bits) || bits > 32)
+		return "bad_challenge";
+	if (exp <= wall_now)
+		return "expired";
+	if (dots[4] - dots[3] - 1 != TOKEN_LINK_HEX || token_link(fp, link) != 0 ||
+	    CRYPTO_memcmp(link, challenge.p + dots[3] + 1, TOKEN_LINK_HEX) != 0)
+		return "other_client";
+
+	/* the work: SHA-256("<challenge>.<solution>") starts with <bits> zero bits */
+	if (solution.len == 0 || solution.len > BG_MAX_SOLUTION)
+		return "bad_solution";
+	for (size_t i = 0; i < solution.len; i++)
+		if (!((solution.p[i] >= '0' && solution.p[i] <= '9') ||
+		      (solution.p[i] >= 'a' && solution.p[i] <= 'z')))
+			return "bad_solution";
+	memcpy(work, challenge.p, challenge.len);
+	work[challenge.len] = '.';
+	memcpy(work + challenge.len + 1, solution.p, solution.len);
+	if (EVP_Digest(work, challenge.len + 1 + solution.len, digest, &dlen, EVP_sha256(), NULL) != 1 ||
+	    dlen != 32)
+		return "internal";
+	for (unsigned i = 0; i < bits; i++)
+		if (digest[i / 8] & (0x80u >> (i % 8)))
+			return "bad_solution";
+
+	memcpy(nonce_hex, challenge.p + dots[1] + 1, CHALLENGE_NONCE_HEX);
+	nonce_hex[CHALLENGE_NONCE_HEX] = '\0';
+	if (bg_token_mint(cfg, fp, wall_now + cfg->token_ttl, nonce_hex, out, outlen) < 0)
+		return "bad_challenge"; /* a signed nonce that is not hexadecimal: not one of ours */
+	return NULL;
+}
