@@ -195,10 +195,12 @@ struct bg_report {
 	struct bg_str fp, key_a, key_b;
 	/* What the application says of the action, when HAProxy passes it on:
 	 * "ok" or "failed" decide, any other value means "neither" (a step that
-	 * settles nothing), and an empty one leaves the decision to the status.
-	 * "denied" is what the "report-denied" message stands for: HAProxy
-	 * refused the request, which therefore tells nothing (see below). */
+	 * settles nothing), and an empty one leaves the decision to the status. */
 	struct bg_str outcome;
+	/* The "report-denied" message: HAProxy refused the request, which
+	 * therefore tells nothing (see below). Never set from what the
+	 * application says: an application that answers has answered. */
+	bool          denied;
 };
 
 /* How a response counts: 1 = success, -1 = failure, 0 = neither. Without an

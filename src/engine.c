@@ -531,11 +531,21 @@ void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint
 	int outcome = bg_report_outcome(rep);
 
 	eng->stats.reports++;
-	if (str_is(rep->outcome, "denied")) {
+	if (rep->denied) {
 		eng->stats.denied++;
 		if (rep->fp.len && rep->fp.len <= BG_FP_MAX &&
-		    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, false)))
-			bump(&((struct fpentry *)e)->denied[idx]);
+		    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, false))) {
+			struct fpentry *f = (struct fpentry *)e;
+			unsigned prev = (unsigned)((cur + BG_SLOTS - 1) % BG_SLOTS);
+
+			/* The refusal follows its check by a moment, during which
+			 * the slot may have turned. It is counted where its request
+			 * was, so that both leave the window together: in the slot
+			 * before when this one has no request left to refuse. */
+			if (f->denied[idx] >= e->ev[idx] && f->denied[prev] < e->ev[prev])
+				idx = prev;
+			bump(&f->denied[idx]);
+		}
 		return;
 	}
 	/* a success is recorded for the (fingerprint, address) pair */

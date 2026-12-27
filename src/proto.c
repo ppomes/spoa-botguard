@@ -455,7 +455,8 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			/* A request that HAProxy refused never gets a response from
 			 * the application. The agent has to know, or the refused
 			 * requests would pass for answered ones that did not fail. */
-			rep.outcome = (struct bg_str){ "denied", 6 };
+			rep.outcome = (struct bg_str){ "", 0 };
+			rep.denied = true;
 			rep.status = 0;
 			bg_report_response(eng, &rep, mono_now);
 		} else if (kind == 3) {

@@ -1245,7 +1245,7 @@ static void test_stage2(void)
 
 	/* --- refusals and the spread signal --- */
 	{
-		struct bg_report den = { .outcome = S("denied") };
+		struct bg_report den = { .denied = true };
 		struct bg_config plain;
 		unsigned i;
 
@@ -1299,6 +1299,41 @@ static void test_stage2(void)
 		mkreq(&r, 101, "curl/8", "2.0", "h2", "", "");
 		bg_check_request(e, &r, &v, 10 + plain.window_secs + plain.window_secs / 6 + 1, 1000);
 		CHECK(v.fp_fails == 0 && v.fp_denied == 40 && v.score == 0);
+		bg_engine_free(e);
+
+		/* an application that answers "denied" has answered: that is an
+		 * outcome like any other that settles nothing, not a refusal */
+		e = bg_engine_new(&plain);
+		s = bg_engine_stats(e);
+		for (i = 1; i <= 10; i++) {
+			struct bg_report app = { .status = 200, .outcome = S("denied") };
+
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			app.fp = S(v.fp);
+			bg_report_response(e, &app, 10);
+		}
+		mkreq(&r, 11, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10, 1000);
+		CHECK(v.fp_denied == 0 && v.fp_rate == 11 && s->denied == 0 && s->failures_counted == 0);
+		bg_engine_free(e);
+
+		/* a refusal reported just after the slot has turned is counted with
+		 * its request, in the slot before, and expires with it */
+		e = bg_engine_new(&plain);
+		mkreq(&r, 1, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, plain.window_secs / 6 - 1, 1000);
+		den.fp = S(v.fp);
+		bg_report_response(e, &den, plain.window_secs / 6);
+		mkreq(&r, 2, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, plain.window_secs / 6, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 1);
+		bg_check_request(e, &r, &v, plain.window_secs, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 0);
+		/* and in its own slot otherwise */
+		bg_report_response(e, &den, plain.window_secs);
+		bg_check_request(e, &r, &v, plain.window_secs + plain.window_secs / 6, 1000);
+		CHECK(v.fp_rate == 2 && v.fp_denied == 1);
 		/* a denied report for an unknown fingerprint creates nothing */
 		den.fp = S("unknown-fingerprint");
 		bg_report_response(e, &den, 10);

@@ -245,9 +245,12 @@ attack against it in shadow mode and with enforcement.
 - **Keep a share going through.** Below 100 %, the requests let through keep
   telling the agent what is going on: failures while the attack lasts,
   successes once it is over, and the refusals stop. At 100 % nothing is
-  answered any more: the refusals stop when the last answered failures leave
-  the window (5 minutes), and resume at the first new failure if the attack is
-  still there.
+  answered any more: the points that come from failures (`fp_spread`) go when
+  the last answered failures leave the window (5 minutes), and come back at
+  the first new failure if the attack is still there.
+- **That holds for the failures only.** A refused request is still a request:
+  it counts in the rates (`key_a_rate`, `key_b_rate`, `fp_rate`), so a client
+  refused for its rate stays refused for as long as it keeps that rate.
 - If a `report-denied` is lost (agent restarted, timeout), the refusal stands
   and the agent misses it: one request then passes for answered.
 - When the agent does not answer there is no score, hence nothing refused.

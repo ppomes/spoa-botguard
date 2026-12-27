@@ -460,10 +460,13 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 			                         .fp = ev.fp, .key_a = ev.key_a, .key_b = ev.key_b,
 			                         .outcome = ev.outcome };
 
+			/* in an event file "denied" is the refusal by HAProxy: the
+			 * converter writes it from the log, never from the application */
+			rep.denied = ev.outcome.len == 6 && memcmp(ev.outcome.p, "denied", 6) == 0;
 			memcpy(rep.src, ev.src, sizeof(rep.src));
 			bg_report_response(eng, &rep, now);
 			outcome = bg_report_outcome(&rep);
-			if (ev.outcome.len == 6 && memcmp(ev.outcome.p, "denied", 6) == 0)
+			if (rep.denied)
 				r->denied++;
 			else if (outcome < 0)
 				r->failures++;
