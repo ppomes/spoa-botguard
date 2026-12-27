@@ -200,11 +200,15 @@ arguments (`bench/haproxy.cfg` and `bench/spoe-botguard.conf` show both):
   a response header: `ok` counts as a success, `failed` as a failure, any
   other value (an intermediate step, say `code`) as neither, whatever the
   status. Absent or empty, the status decides as before. The comparison is
-  exact (lower case). HAProxy removes the header before the client sees it:
+  exact (lower case). HAProxy removes the header before the client sees it,
+  and logs `ok`, `failed` or `other`, so that a replay of the log counts as
+  the agent did:
 
   ```
   http-response set-var(txn.bg_outcome) res.hdr(X-Auth-Outcome)
   http-response del-header X-Auth-Outcome
+  http-response set-var(txn.bg_outcome_log) str(other) if { var(txn.bg_outcome) -m len ge 1 }
+  http-response set-var(txn.bg_outcome_log) var(txn.bg_outcome) if { var(txn.bg_outcome) -m str ok failed }
   http-response send-spoe-group botguard grp-report if ...
   # spoe-message report-response: ... outcome=var(txn.bg_outcome)
   ```
@@ -228,11 +232,24 @@ attack against it in shadow mode and with enforcement.
 - **A list of addresses that are never refused** (`never-block.lst`): partners
   and integrations. They are still scored, marked and logged.
 - **A refused request is reported to the agent**, with the `report-denied`
-  message, and counts as a failure. It never gets a response from the
-  application, so nothing else would be reported for it: the failures of the
-  fingerprint would stop growing, its score would fall, and the attack would be
-  let in again. Checked by removing the rule: every other request then goes
-  through.
+  message. It never gets a response from the application, so nothing else
+  would be reported for it, and it would pass for a request that was answered
+  and did not fail: the failure rate of the fingerprint would fall, and the
+  attack would be let in again. Checked by removing the rule: every other
+  request then goes through.
+- **A refusal is neither a failure nor a success.** The agent weighs the
+  failures of a fingerprint against the requests that were *answered*
+  (`bg.fp_rate` minus `bg.fp_denied`). Counting refusals as failures would be
+  simpler and wrong: once an attack is over, the visitors still refused would
+  keep the failure rate up by being refused, and the refusals would never stop.
+- **Keep a share going through.** Below 100 %, the requests let through keep
+  telling the agent what is going on: failures while the attack lasts,
+  successes once it is over, and the refusals stop. At 100 % nothing is
+  answered any more: the refusals stop when the last answered failures leave
+  the window (5 minutes), and resume at the first new failure if the attack is
+  still there.
+- If a `report-denied` is lost (agent restarted, timeout), the refusal stands
+  and the agent misses it: one request then passes for answered.
 - When the agent does not answer there is no score, hence nothing refused.
 
 What `check.sh` shows, with one client failing to log in from 100 addresses
@@ -259,9 +276,12 @@ the whole exchange for real.
 ```
 GET  /.bg/challenge.js   the script (examples/stage4/challenge.js), served by HAProxy
 GET  /.bg/challenge      -> c1.<expiry>.<nonce>.<bits>.<link>.<signature>
-POST /.bg/token?c=<challenge>&s=<solution>
+POST /.bg/token          with the headers X-BG-Challenge and X-BG-Solution
                          -> Set-Cookie: bg_token=v1...; Secure; HttpOnly; SameSite=Lax
 ```
+
+Challenge and solution travel in request headers and not in the URL, which is
+what access logs keep.
 
 - Two messages: `get-challenge` returns `bg.challenge`; `issue-token` takes the
   challenge and its solution and returns `bg.token` and `bg.token_ttl`, or
@@ -297,6 +317,10 @@ weight:
 - TLS session resumption gives the same browser a second fingerprint (see the
   known limitations), hence a token that does not verify on resumed
   connections.
+- The script cannot see its cookie and only knows when it last got a token.
+  After a change of `token_secret`, which invalidates every token, a browser
+  keeps presenting the old one until half its lifetime has passed (3.5 days
+  with the defaults). Nothing tells the script to ask again sooner.
 - `challenge.js` was run under node (`make test-tools`) and in one browser,
   a headless Chromium 159 (`examples/stage4/check.sh`): not in Firefox, Safari
   or a mobile browser, and the time it takes there was not measured.
@@ -557,7 +581,7 @@ by `examples/stage4/check.sh`, not by the bench.
 
 ### ASan / UBSan
 
-- `make test` (810 checks, 300,000 mutated frames, a burst of 200
+- `make test` (1,355 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host

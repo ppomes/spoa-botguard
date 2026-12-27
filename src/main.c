@@ -104,7 +104,7 @@ static void dump_stats(const struct bg_engine *eng)
 	        (unsigned long long)s->token_valid, (unsigned long long)s->token_invalid,
 	        (unsigned long long)s->token_absent,
 	        (unsigned long long)s->challenges, (unsigned long long)s->tokens_issued,
-	        (unsigned long long)s->issue_refused, (unsigned long long)bg_proto_stats.denied);
+	        (unsigned long long)s->issue_refused, (unsigned long long)s->denied);
 	if (n) {
 		memcpy(sorted, lat_ring, n * sizeof(uint32_t));
 		qsort(sorted, n, sizeof(uint32_t), cmp_u32);

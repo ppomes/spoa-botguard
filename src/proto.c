@@ -435,6 +435,7 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			w_setvar_bool(&w, "token_ok", v.token_ok);
 			w_setvar_u32(&w, "fp_rate", v.fp_rate);
 			w_setvar_u32(&w, "fp_fails", v.fp_fails);
+			w_setvar_u32(&w, "fp_denied", v.fp_denied);
 			w_setvar_u32(&w, "fp_ips", v.fp_ips);
 			w_setvar_u32(&w, "key_a_rate", v.key_a_rate);
 			w_setvar_u32(&w, "key_a_fails", v.key_a_fails);
@@ -452,13 +453,11 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			bg_report_response(eng, &rep, mono_now);
 		} else if (kind == 6) {
 			/* A request that HAProxy refused never gets a response from
-			 * the application: without this message its counters would
-			 * stop moving, and the score would fall back as soon as the
-			 * blocking starts. It counts as a failure, whatever is sent. */
-			rep.outcome = (struct bg_str){ "failed", 6 };
+			 * the application. The agent has to know, or the refused
+			 * requests would pass for answered ones that did not fail. */
+			rep.outcome = (struct bg_str){ "denied", 6 };
 			rep.status = 0;
 			bg_report_response(eng, &rep, mono_now);
-			bg_proto_stats.denied++;
 		} else if (kind == 3) {
 			/* Stage 0: the fingerprints and nothing else. They are a
 			 * property of the TLS connection, hence the session scope:

@@ -1216,11 +1216,11 @@ static void test_stage2(void)
 		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
 		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 1);
 	}
-	/* report-denied: a failure, whatever status or outcome is sent with it */
+	/* report-denied: neither a failure nor a success, whatever is sent with it */
 	{
 		char fp[64], sv[64];
 		uint64_t iv = 0;
-		uint64_t before = bg_proto_stats.denied;
+		uint64_t before = s->denied;
 
 		fb_check(&f, 20, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
@@ -1234,13 +1234,78 @@ static void test_stage2(void)
 		fb_str(&f, "key_a", "bob");
 		fb_str(&f, "outcome", "ok");
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
-		CHECK(outlen == 4 + 7 && bg_proto_stats.denied == before + 1);
+		CHECK(outlen == 4 + 7 && s->denied == before + 1);
 		fb_check(&f, 22, "198.51.100.9", "curl/8", "2.0", "h2", "bob", "", "");
 		CHECK(bg_proto_handle(e, &st, f.buf, fb_len(&f), out, sizeof(out), &outlen, 10, 10) == 0);
-		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 1);
+		CHECK(ack_find(out, outlen, "key_a_fails", sv, sizeof(sv), &iv) && iv == 0);
 		CHECK(ack_find(out, outlen, "src_ok", sv, sizeof(sv), &iv) && iv == 0);
+		CHECK(ack_find(out, outlen, "fp_denied", sv, sizeof(sv), &iv) && iv == 1);
 	}
 	bg_engine_free(e);
+
+	/* --- refusals and the spread signal --- */
+	{
+		struct bg_report den = { .outcome = S("denied") };
+		struct bg_config plain;
+		unsigned i;
+
+		bg_config_defaults(&plain);
+		e = bg_engine_new(&plain);
+		s = bg_engine_stats(e);
+		/* an attack: 60 addresses, every answer a failure */
+		for (i = 1; i <= 60; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			fail_report(e, &v, "", 10);
+		}
+		CHECK(v.score == 80 && strcmp(v.reason, "fp_spread") == 0);
+		den.fp = S(v.fp);
+		/* refused from then on, 500 times: the signal holds, where 500
+		 * unreported requests would have diluted the failures below 50 % */
+		for (i = 61; i <= 560; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			CHECK(v.score == 80);
+			bg_report_response(e, &den, 10);
+		}
+		CHECK(v.fp_denied == 499 && v.fp_fails == 60 && s->denied == 500 && s->failures_counted == 60);
+		/* the refusals are not failures either: once the attack has stopped
+		 * and a share of the requests is let through and succeeds, the
+		 * signal goes away, however many refusals there were */
+		for (i = 600; i <= 700; i++) {
+			struct bg_report ok = { .status = 200, .fp = den.fp };
+
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			bg_report_response(e, &ok, 10);
+		}
+		CHECK(v.score == 0 && v.fp_fails == 60);
+		bg_engine_free(e);
+
+		/* everything refused and nothing answered any more: the signal
+		 * lasts as long as the answered failures stay in the window */
+		e = bg_engine_new(&plain);
+		for (i = 1; i <= 60; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10, 1000);
+			fail_report(e, &v, "", 10);
+		}
+		for (i = 61; i <= 100; i++) {
+			mkreq(&r, i, "curl/8", "2.0", "h2", "", "");
+			bg_check_request(e, &r, &v, 10 + plain.window_secs / 2, 1000);
+			CHECK(v.score == 80);
+			bg_report_response(e, &den, 10 + plain.window_secs / 2);
+		}
+		mkreq(&r, 101, "curl/8", "2.0", "h2", "", "");
+		bg_check_request(e, &r, &v, 10 + plain.window_secs + plain.window_secs / 6 + 1, 1000);
+		CHECK(v.fp_fails == 0 && v.fp_denied == 40 && v.score == 0);
+		/* a denied report for an unknown fingerprint creates nothing */
+		den.fp = S("unknown-fingerprint");
+		bg_report_response(e, &den, 10);
+		den.fp = S("");
+		bg_report_response(e, &den, 10);
+		bg_engine_free(e);
+	}
 
 	/* --- and in a replay --- */
 	{

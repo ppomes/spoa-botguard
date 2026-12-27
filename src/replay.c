@@ -24,6 +24,7 @@
  *   status    HTTP status of the response
  *   outcome   what the application said of the action: "ok", "failed", or
  *             anything else for "neither"; decides instead of the status.
+ *             "denied": HAProxy refused the request
  *             With neither status nor outcome, no response is reported
  *   key_a     targeted account, key_b: targeted resource
  *   ua        User-Agent, http_ver ("1.1", "2.0"), alpn ("h2", "http/1.1")
@@ -321,8 +322,9 @@ static int report(FILE *out, const struct bg_config *cfg, const struct bg_replay
 	if (r->events)
 		fprintf(out, "  from ts=%.3f to ts=%.3f (%.0f s), counters over a window of %u s\n",
 		        r->first_ts, r->last_ts, r->last_ts - r->first_ts, cfg->window_secs);
-	fprintf(out, "  responses: %llu failure(s), %llu success(es)\n",
-	        (unsigned long long)r->failures, (unsigned long long)r->successes);
+	fprintf(out, "  responses: %llu failure(s), %llu success(es), %llu refused by HAProxy\n",
+	        (unsigned long long)r->failures, (unsigned long long)r->successes,
+	        (unsigned long long)r->denied);
 	fprintf(out, "  tokens: %llu valid, %llu not valid, %llu absent\n",
 	        (unsigned long long)r->token_valid, (unsigned long long)r->token_invalid,
 	        (unsigned long long)r->token_absent);
@@ -351,7 +353,7 @@ static int report(FILE *out, const struct bg_config *cfg, const struct bg_replay
 		        (unsigned long long)l->n_fp, (unsigned long long)l->n_src,
 		        (unsigned long long)l->n_key_a, (unsigned long long)l->n_key_b);
 		fprintf(out, "  successful traffic that would have been caught:\n");
-		fprintf(out, "    %llu request(s) that themselves succeeded (2xx/3xx)\n", (unsigned long long)l->hits_ok);
+		fprintf(out, "    %llu request(s) that themselves succeeded\n", (unsigned long long)l->hits_ok);
 		fprintf(out, "    %llu address(es) with a success somewhere in the file\n", (unsigned long long)l->src_ok);
 		fprintf(out, "    %llu key_a with a success somewhere in the file\n", (unsigned long long)l->key_a_ok);
 		if (print_top(out, fps, lv, false, o->top, "fingerprints caught") != 0 ||
@@ -461,7 +463,9 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 			memcpy(rep.src, ev.src, sizeof(rep.src));
 			bg_report_response(eng, &rep, now);
 			outcome = bg_report_outcome(&rep);
-			if (outcome < 0)
+			if (ev.outcome.len == 6 && memcmp(ev.outcome.p, "denied", 6) == 0)
+				r->denied++;
+			else if (outcome < 0)
 				r->failures++;
 			else if (outcome > 0)
 				r->successes++;

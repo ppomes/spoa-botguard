@@ -147,9 +147,9 @@ def convert(line, opts):
     for name, field in (("outcome", opts.outcome_field), ("alpn", opts.alpn_field),
                         ("token", opts.token_field), ("ua", opts.ua_field)):
         value = pick(field, None)
-        # a request that HAProxy refused was reported to the agent as a failure
+        # a request that HAProxy refused was reported to the agent as such
         if name == "outcome" and pick(opts.denied_field, None) == "1":
-            value = "failed"
+            value = "denied"
         if value:
             event.append((name, value))
     # HAProxy logs a boolean variable as 0 or 1; anything else says nothing

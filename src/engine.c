@@ -32,6 +32,7 @@ struct centry {
 
 struct fpentry {
 	struct centry c;              /* must stay first */
+	uint32_t denied[BG_SLOTS];    /* requests refused by HAProxy, per slot */
 	uint64_t ips[BG_SLOTS][IPWORDS]; /* linear counting of addresses, per slot */
 };
 
@@ -133,8 +134,10 @@ static void entry_advance(const struct table *t, struct centry *e, uint64_t cur)
 
 		e->ev[idx] = 0;
 		e->fail[idx] = 0;
-		if (t->has_ips)
+		if (t->has_ips) {
+			((struct fpentry *)e)->denied[idx] = 0;
 			memset(((struct fpentry *)e)->ips[idx], 0, sizeof(uint64_t) * IPWORDS);
+		}
 	}
 	e->last_slot = cur;
 }
@@ -412,6 +415,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	uint64_t cur = slot_of(eng, mono_now);
 	unsigned idx = (unsigned)(cur % BG_SLOTS);
 	unsigned pts, best = 0, total = 0;
+	uint32_t answered;
 
 	memset(v, 0, sizeof(*v));
 	v->reason = "-";
@@ -436,6 +440,7 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 		}
 		v->fp_rate = sum_slots(f->c.ev);
 		v->fp_fails = sum_slots(f->c.fail);
+		v->fp_denied = sum_slots(f->denied);
 		v->fp_ips = fp_ips_estimate(f);
 		if (req->src_len &&
 		    (pe = table_get(&eng->pair, pair_hash(eng, fps, req->src, req->src_len), cur, false)))
@@ -476,9 +481,11 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	 * A stable fingerprint is shared by all users of a given browser: this
 	 * signal is therefore not applied to a request carrying a valid token, nor
 	 * to an address that has already succeeded at an action with this
-	 * fingerprint. */
+	 * fingerprint. The failures are weighed against the requests that were
+	 * answered: a refused one says nothing either way. */
+	answered = v->fp_rate > v->fp_denied ? v->fp_rate - v->fp_denied : 0;
 	if (!(c->fp_spread_exempt && (v->token_ok || v->src_ok)) &&
-	    v->fp_rate && (uint64_t)v->fp_fails * 100 >= (uint64_t)v->fp_rate * c->fp_fail_pct_min)
+	    answered && (uint64_t)v->fp_fails * 100 >= (uint64_t)answered * c->fp_fail_pct_min)
 		SIGNAL(ramp(c->w_fp_spread, v->fp_ips, c->fp_ips_min, c->fp_ips_full), "fp_spread");
 	/* 2. identity inconsistency */
 	if (ua_incoherent(req))
@@ -524,6 +531,13 @@ void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint
 	int outcome = bg_report_outcome(rep);
 
 	eng->stats.reports++;
+	if (str_is(rep->outcome, "denied")) {
+		eng->stats.denied++;
+		if (rep->fp.len && rep->fp.len <= BG_FP_MAX &&
+		    (e = table_get(&eng->fp, key_hash(eng, rep->fp), cur, false)))
+			bump(&((struct fpentry *)e)->denied[idx]);
+		return;
+	}
 	/* a success is recorded for the (fingerprint, address) pair */
 	if (outcome > 0 && rep->fp.len && rep->fp.len <= BG_FP_MAX && rep->src_len) {
 		e = table_get(&eng->pair, pair_hash(eng, rep->fp, rep->src, rep->src_len), cur, true);

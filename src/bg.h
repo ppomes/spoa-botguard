@@ -183,6 +183,7 @@ struct bg_verdict {
 	const char *reason;          /* dominant reason, static string */
 	bool        token_ok;
 	uint32_t    fp_rate, fp_fails, fp_ips;
+	uint32_t    fp_denied;       /* requests of this fingerprint that HAProxy refused */
 	uint32_t    key_a_rate, key_a_fails;
 	uint32_t    key_b_rate;
 };
@@ -194,7 +195,9 @@ struct bg_report {
 	struct bg_str fp, key_a, key_b;
 	/* What the application says of the action, when HAProxy passes it on:
 	 * "ok" or "failed" decide, any other value means "neither" (a step that
-	 * settles nothing), and an empty one leaves the decision to the status. */
+	 * settles nothing), and an empty one leaves the decision to the status.
+	 * "denied" is what the "report-denied" message stands for: HAProxy
+	 * refused the request, which therefore tells nothing (see below). */
 	struct bg_str outcome;
 };
 
@@ -204,6 +207,7 @@ int bg_report_outcome(const struct bg_report *rep);
 
 struct bg_stats {
 	uint64_t checks, reports, failures_counted;
+	uint64_t denied;             /* reports of a request refused by HAProxy */
 	uint64_t fingerprints;       /* "fingerprint" messages: no counter, no score */
 	uint64_t fp_invalid;         /* check-request or fingerprint with no computable fingerprint */
 	uint64_t evict_fp, evict_key_a, evict_key_b, evict_pair; /* evictions of entries still alive */
@@ -228,6 +232,11 @@ void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16]);
 /* mono_now: seconds of a monotonic clock; wall_now: Unix seconds. */
 void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
                       struct bg_verdict *v, uint64_t mono_now, uint64_t wall_now);
+/* A refused request ("denied") is neither a success nor a failure: it was
+ * never answered. It is only taken out of the requests against which the
+ * failures of its fingerprint are weighed, so that refusing an attack does not
+ * dilute its failure rate (the refusals would stop at once), and that refusals
+ * are not themselves counted as failures (they would never stop). */
 void bg_report_response(struct bg_engine *eng, const struct bg_report *rep, uint64_t mono_now);
 /* Fingerprints only: touches no counter and computes no score. Both strings
  * are left empty when the TLS fields do not allow a fingerprint. */
@@ -270,7 +279,7 @@ struct bg_replay_level {
 
 struct bg_replay_result {
 	uint64_t events, skipped, out_of_order;
-	uint64_t failures, successes;
+	uint64_t failures, successes, denied;
 	uint64_t token_valid, token_invalid, token_absent;
 	double   first_ts, last_ts;
 	unsigned nlevels;
@@ -293,7 +302,6 @@ struct bg_conn_state {
 
 struct bg_proto_stats {
 	uint64_t frames, notifies, hellos, disconnects, proto_errors;
-	uint64_t denied;             /* "report-denied" messages */
 };
 extern struct bg_proto_stats bg_proto_stats;
 extern int bg_debug;

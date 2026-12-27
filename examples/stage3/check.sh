@@ -113,8 +113,8 @@ attack 100 > "$TMP/enforce"
 passed=$(count 401 "$TMP/enforce"); refused=$(count 429 "$TMP/enforce")
 [ "$((passed + refused))" = 100 ] || fail "unexpected statuses: $(sort "$TMP/enforce" | uniq -c | tr '\n' ' ')"
 [ "$refused" -ge 30 ] || fail "the attack should be refused once it is seen, $refused request(s) were"
-# it stays refused: without the report of refused requests, the failures of
-# the fingerprint would stop growing and the score would fall back
+# it stays refused: without the report of refused requests, they would pass
+# for answered requests that did not fail, and the score would fall back
 [ "$(tail -30 "$TMP/enforce" | grep -c '^429$')" = 30 ] \
     || fail "the last 30 attack requests should all be refused: $(tail -30 "$TMP/enforce" | tr '\n' ' ')"
 first=$(grep -n '^429$' "$TMP/enforce" | head -1 | cut -d: -f1)

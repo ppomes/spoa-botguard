@@ -16,3 +16,4 @@ Jan  5 10:00:02 lb1 haproxy[812]: 2001:db8::42 [05/Jan/2027:10:00:02.125] 401 "P
 203.0.113.16 [05/Jan/2027:10:00:14.000] 200 "POST /order?shop=shop42 HTTP/2.0" bg_fp=abc token_req=yes outcome= alpn=h2
 203.0.113.17 [05/Jan/2027:10:00:15.000] 429 "POST /api/login?user=jack HTTP/2.0" bg_fp=abc bg_flag=login bg_deny=1 outcome=- alpn=h2
 203.0.113.18 [05/Jan/2027:10:00:16.000] 401 "POST /api/login?user=jack HTTP/2.0" bg_fp=abc bg_flag=login bg_deny=- outcome=- alpn=h2
+203.0.113.19 [05/Jan/2027:10:00:17.000] 302 "POST /api/login?user=kim HTTP/2.0" bg_fp=abc bg_deny=- outcome=other alpn=h2

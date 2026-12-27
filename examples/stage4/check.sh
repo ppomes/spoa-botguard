@@ -122,26 +122,29 @@ r2=$(get "$URL/.bg/challenge")
 [ "$r2" != "$r" ] || fail "two challenges should differ"
 
 # --- refusals ---
-[ "$(get "$URL/.bg/token?c=$challenge&s=0")" = "405 POST only" ] || fail "a GET should not issue a token"
+# token <solution> [curl options]: presents the challenge with that solution
+token() { sol=$1; shift; get -X POST -H "X-BG-Challenge: $challenge" -H "X-BG-Solution: $sol" "$@" "$URL/.bg/token"; }
+
+[ "$(get -H "X-BG-Challenge: $challenge" -H "X-BG-Solution: 0" "$URL/.bg/token")" = "405 POST only" ] || fail "a GET should not issue a token"
 solution=$(solve "$challenge")
-wrong=$((solution + 1))
+# The solver returns the smallest solution: the number below it is not one.
+# If the smallest is 0, a letter that is no decimal number will do.
+if [ "$solution" -gt 0 ]; then wrong=$((solution - 1)); else wrong=x; fi
 : > "$TMP/jar"
-r=$(get -X POST -c "$TMP/jar" "$URL/.bg/token?c=$challenge&s=$wrong")
-# the next number may be a solution too, about once in 16,000 runs
-if [ "$r" != "403 bad_solution" ]; then
-    wrong=$((solution + 2))
-    r=$(get -X POST -c "$TMP/jar" "$URL/.bg/token?c=$challenge&s=$wrong")
-fi
+r=$(token "$wrong" -c "$TMP/jar")
 [ "$r" = "403 bad_solution" ] || fail "a wrong solution should be refused: '$r'"
 ! grep -q bg_token "$TMP/jar" || fail "a cookie was set on a refusal"
 [ "$(get -X POST "$URL/.bg/token")" = "403 bad_challenge" ] || fail "no challenge should be refused"
-[ "$(get -X POST "$URL/.bg/token?c=c1.1.2.3.4.5&s=1")" = "403 bad_challenge" ] || fail "a forged challenge should be refused"
+[ "$(get -X POST -H "X-BG-Challenge: c1.1.2.3.4.5" -H "X-BG-Solution: 1" "$URL/.bg/token")" = "403 bad_challenge" ] || fail "a forged challenge should be refused"
+# in the URL, as an access log would keep them: not read
+[ "$(get -X POST "$URL/.bg/token?c=$challenge&s=$solution")" = "403 bad_challenge" ] || fail "challenge and solution in the URL should not be read"
 # a challenge is bound to the TLS fingerprint: solved here, presented by another ClientHello
-[ "$(get -X POST --tls-max 1.2 "$URL/.bg/token?c=$challenge&s=$solution")" = "403 other_client" ] \
+[ "$(token "$solution" --tls-max 1.2)" = "403 other_client" ] \
     || fail "a challenge solved for another TLS stack should be refused"
 
 # --- the token ---
-curl -sk -X POST -c "$TMP/jar" -D "$TMP/hdr" -o "$TMP/body" "$URL/.bg/token?c=$challenge&s=$solution"
+curl -sk -X POST -H "X-BG-Challenge: $challenge" -H "X-BG-Solution: $solution" \
+    -c "$TMP/jar" -D "$TMP/hdr" -o "$TMP/body" "$URL/.bg/token"
 grep -q '^HTTP/[0-9.]* 200' "$TMP/hdr" || fail "the solved challenge was not accepted: $(head -1 "$TMP/hdr") $(cat "$TMP/body")"
 [ "$(cat "$TMP/body")" = 604800 ] || fail "the body should be the lifetime of the token"
 cookie=$(grep -i '^set-cookie: bg_token=v1\.' "$TMP/hdr" | tr -d '\r') || fail "no bg_token cookie"
@@ -168,13 +171,13 @@ docker logs "$HAPROXY" 2>&1 | grep ' token_ok=' | cut -c1-200
 docker kill -s USR1 "$AGENT" >/dev/null
 sleep 0.3
 [ "$(stat tokens_issued)" = 1 ] || fail "the agent should have issued 1 token, says $(stat tokens_issued)"
-[ "$(stat issue_refused)" = 4 ] || fail "the agent should have refused 4 times, says $(stat issue_refused)"
+[ "$(stat issue_refused)" = 5 ] || fail "the agent should have refused 5 times, says $(stat issue_refused)"
 [ "$(stat challenges)" = 2 ] || fail "the agent should have made 2 challenges, says $(stat challenges)"
 
 # --- agent frozen: no challenge, no token, and the site is still served ---
 docker exec "$AGENT" sh -c 'kill -STOP $(pidof botguard)'
 c1=$(get "$URL/.bg/challenge")
-c2=$(get -X POST "$URL/.bg/token?c=$challenge&s=$solution")
+c2=$(token "$solution")
 c3=$(get -b "$TMP/jar" "$URL/api/login?user=alice")
 docker exec "$AGENT" sh -c 'kill -CONT $(pidof botguard)'
 [ "$c1" = "503 no challenge" ] || fail "agent frozen: expected 503 for a challenge, got '$c1'"

@@ -5,8 +5,11 @@
  * needed: it asks for a challenge, does the work, and HAProxy sets the cookie.
  *
  *   GET  /.bg/challenge          -> "c1.<expiry>.<nonce>.<bits>.<link>.<signature>"
- *   POST /.bg/token?c=<challenge>&s=<solution>
+ *   POST /.bg/token              with the headers X-BG-Challenge and X-BG-Solution
  *                                -> 200, Set-Cookie: bg_token=..., body: lifetime in seconds
+ *
+ * Challenge and solution travel in headers, not in the URL: the URL is what
+ * access logs keep.
  *
  * The work: find a number, written in decimal, such that
  * SHA-256("<challenge>.<number>") starts with <bits> zero bits.
@@ -173,8 +176,9 @@
                 return solveSlowly(challenge);
             })
             .then(function (solution) {
-                return fetch("/.bg/token?c=" + encodeURIComponent(challenge) + "&s=" + solution,
-                             { method: "POST", cache: "no-store", credentials: "same-origin" });
+                return fetch("/.bg/token",
+                             { method: "POST", cache: "no-store", credentials: "same-origin",
+                               headers: { "X-BG-Challenge": challenge, "X-BG-Solution": solution } });
             })
             .then(function (r) {
                 if (!r.ok)

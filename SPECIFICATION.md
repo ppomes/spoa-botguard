@@ -181,9 +181,11 @@ without an observation period would block those users.
 | 4 | Token issuance with proof of work | yes |
 
 Stage 3 needs one more message than planned, `report-denied`: a request that HAProxy
-refuses gets no response from the application, hence no `report-response`, and the
-counters that led to the refusal would stop growing. HAProxy reports it from the
-request side and the agent counts it as a failure.
+refuses gets no response from the application, hence no `report-response`, and would
+pass for a request that was answered and did not fail. HAProxy reports it from the
+request side. The agent counts it as neither a failure nor a success, and weighs the
+failures of a fingerprint against the answered requests only: counted as failures,
+refusals would sustain themselves after the attack is over.
 
 Stage 0 tells, within a few days of logs, which signals are worth coding. It was first
 meant to be done purely in configuration; HAProxy 2.8 can only log a fingerprint that
