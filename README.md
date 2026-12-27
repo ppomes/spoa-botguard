@@ -120,7 +120,7 @@ always gives the same report.
 
 ```sh
 tools/haproxy2events.py --method POST --path /api/login --path /order \
-    --key-a-param user --key-b-param shop haproxy.log > events.txt
+    --key-a-param user:/api/login --key-b-param shop:/order haproxy.log > events.txt
 ./botguard -c botguard.conf -r events.txt            # report for scores >= 50 and >= 80
 ./botguard -c botguard.conf -r events.txt -t 60 -d   # another threshold, one line per event
 ```
@@ -140,24 +140,30 @@ who ends up guessing a password is listed too.
 - `tools/haproxy2events.py` converts HAProxy logs. It is a separate script
   because the log format belongs to the site; it reads the format of
   `examples/stage0/haproxy.cfg` and `bench/haproxy.cfg`, and takes the keys
-  from a log field or from a query-string parameter.
+  from a log field or from a query-string parameter, read as HAProxy's `urlp`
+  reads it (first occurrence, not URL-decoded) and, with `NAME:PATH`, on one
+  path only. A line holding a control character is not converted.
 - Only the requests the agent would be asked about belong in the event file:
   select them with `--path` and `--method`.
-- What a replay cannot reproduce: a signal whose input was not logged (no
-  `ua` field, no inconsistency signal; no token, no token signal), and the
-  exact interleaving of concurrent requests, since each response is reported
-  right after its request. The estimate of distinct addresses uses a fixed hash
+- What a replay cannot reproduce: a signal whose input was not logged, and
+  the exact interleaving of concurrent requests, since each response is
+  reported right after its request. Without a `ua` field the inconsistency
+  signal never fires. An event without a `token` field is scored as a request
+  **without a valid token**: if clients did carry valid tokens that were not
+  logged, the replay adds `w_no_token` to their score and withholds the
+  exemption a token gives, so it overstates. The estimate of distinct addresses uses a fixed hash
   key instead of the agent's random one, so a score near a threshold can differ
   by a few points from the one the agent gave live.
 
-Checked against the bench: of the 3,961 requests of a `bench/run.sh` log that
-went to the agent, 3,921 got a score live (the agent is stopped during one
-scenario). Converted and replayed, 3,809 of them get the same score. The others
-are explained by what the bench does and a replay does not (the agent is
-restarted between scenarios, which resets its counters) and by the hash key.
-Every request scored 50 or more live (578) or 80 or more (551) is also at or
-above that threshold in the replay; the replay catches more (648 and 637),
-because its counters are never reset.
+Checked against the bench, on two runs: of the 3,961 requests of a
+`bench/run.sh` log that went to the agent, 3,921 got a score live (the agent is
+stopped during one scenario). Converted and replayed, about 97 % of them get
+the same score (3,809 and 3,799). The others are explained by what the bench
+does and a replay does not (the agent is restarted between scenarios, which
+resets its counters) and by the hash key, which the live agent draws at random.
+Of the requests scored 50 or more live (578 and 579), all but at most one are
+also at 50 or more in the replay, and all those at 80 or more (551) are. The
+replay catches more (648 and 637), because its counters are never reset.
 
 ### Two fingerprints: JA3 and "ja4ns" (an approximation of JA4)
 
@@ -414,7 +420,7 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (467 checks, 300,000 mutated frames, a burst of 200
+- `make test` (476 checks, 300,000 mutated frames, a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, and the replay of
   a fixed event file compared with its expected report, on both
   binaries): no report, on the host

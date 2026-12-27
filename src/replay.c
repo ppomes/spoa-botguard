@@ -24,7 +24,8 @@
  *   status    HTTP status of the response (absent: no response is reported)
  *   key_a     targeted account, key_b: targeted resource
  *   ua        User-Agent, http_ver ("1.1", "2.0"), alpn ("h2", "http/1.1")
- *   token     challenge token, verified against the time of the event
+ *   token     challenge token, verified against the time of its event; an
+ *             event without one is scored as a request without a valid token
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -221,6 +222,20 @@ static const char *const reasons[BG_REPLAY_REASONS] = {
 	"fp_spread", "ua_incoherent", "no_token", "key_a_fail", "key_b_rate", "-",
 };
 
+/* Prints a value that comes from the event file, i.e. from a client: bytes
+ * that a terminal would interpret are written as \xNN. */
+static void print_safe(FILE *out, const char *s)
+{
+	for (; *s; s++) {
+		unsigned char c = (unsigned char)*s;
+
+		if (c < 0x20 || c == 0x7f)
+			fprintf(out, "\\x%02x", c);
+		else
+			fputc(c, out);
+	}
+}
+
 static unsigned sort_level; /* threshold index used by cmp_hits() */
 
 static int cmp_hits(const void *a, const void *b)
@@ -233,15 +248,19 @@ static int cmp_hits(const void *a, const void *b)
 }
 
 /* Prints the entries of <m> caught at threshold <lv>, most often caught
- * first; with <only_ok>, only those that also have a success. */
-static void print_top(FILE *out, const struct rmap *m, unsigned lv, bool only_ok, unsigned top,
-                      const char *title)
+ * first; with <only_ok>, only those that also have a success. Returns -1 if
+ * the list could not be built for lack of memory. */
+static int print_top(FILE *out, const struct rmap *m, unsigned lv, bool only_ok, unsigned top,
+                     const char *title)
 {
-	const struct rentry **sel = m->used ? malloc(m->used * sizeof(*sel)) : NULL;
+	const struct rentry **sel;
 	size_t n = 0;
 
+	if (!m->used)
+		return 0;
+	sel = malloc(m->used * sizeof(*sel));
 	if (!sel)
-		return;
+		return -1;
 	for (size_t i = 0; i < m->cap; i++)
 		if (m->tab[i].key && m->tab[i].hits[lv] && (!only_ok || m->tab[i].ok))
 			sel[n++] = &m->tab[i];
@@ -251,15 +270,18 @@ static void print_top(FILE *out, const struct rmap *m, unsigned lv, bool only_ok
 		fprintf(out, "  %s:\n", title);
 		for (size_t i = 0; i < n && i < top; i++) {
 			if (only_ok)
-				fprintf(out, "    %8llu caught, %llu success(es)  %s\n",
-				        (unsigned long long)sel[i]->hits[lv], (unsigned long long)sel[i]->ok, sel[i]->key);
+				fprintf(out, "    %8llu caught, %llu success(es)  ",
+				        (unsigned long long)sel[i]->hits[lv], (unsigned long long)sel[i]->ok);
 			else
-				fprintf(out, "    %8llu  %s\n", (unsigned long long)sel[i]->hits[lv], sel[i]->key);
+				fprintf(out, "    %8llu  ", (unsigned long long)sel[i]->hits[lv]);
+			print_safe(out, sel[i]->key);
+			fputc('\n', out);
 		}
 		if (n > top)
 			fprintf(out, "    ... and %zu more\n", n - top);
 	}
 	free(sel);
+	return 0;
 }
 
 static void count_level(const struct rmap *m, unsigned lv, uint64_t *n, uint64_t *n_ok)
@@ -276,7 +298,7 @@ static void count_level(const struct rmap *m, unsigned lv, uint64_t *n, uint64_t
 	}
 }
 
-static void report(FILE *out, const struct bg_config *cfg, const struct bg_replay_opts *o,
+static int report(FILE *out, const struct bg_config *cfg, const struct bg_replay_opts *o,
                    const struct bg_replay_result *r, const struct rmap *fps, const struct rmap *srcs,
                    const struct rmap *kas, const struct rmap *kbs)
 {
@@ -316,13 +338,15 @@ static void report(FILE *out, const struct bg_config *cfg, const struct bg_repla
 		fprintf(out, "    %llu request(s) that themselves succeeded (2xx/3xx)\n", (unsigned long long)l->hits_ok);
 		fprintf(out, "    %llu address(es) with a success somewhere in the file\n", (unsigned long long)l->src_ok);
 		fprintf(out, "    %llu key_a with a success somewhere in the file\n", (unsigned long long)l->key_a_ok);
-		print_top(out, fps, lv, false, o->top, "fingerprints caught");
-		print_top(out, srcs, lv, false, o->top, "addresses caught");
-		print_top(out, kas, lv, false, o->top, "key_a caught");
-		print_top(out, kbs, lv, false, o->top, "key_b caught");
-		print_top(out, srcs, lv, true, o->top, "false positive candidates, by address");
-		print_top(out, kas, lv, true, o->top, "false positive candidates, by key_a");
+		if (print_top(out, fps, lv, false, o->top, "fingerprints caught") != 0 ||
+		    print_top(out, srcs, lv, false, o->top, "addresses caught") != 0 ||
+		    print_top(out, kas, lv, false, o->top, "key_a caught") != 0 ||
+		    print_top(out, kbs, lv, false, o->top, "key_b caught") != 0 ||
+		    print_top(out, srcs, lv, true, o->top, "false positive candidates, by address") != 0 ||
+		    print_top(out, kas, lv, true, o->top, "false positive candidates, by key_a") != 0)
+			return -1;
 	}
+	return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -403,7 +427,9 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 		req.http_ver = ev.http_ver;
 		req.alpn = ev.alpn;
 		req.token = ev.token;
-		bg_check_request(eng, &req, &v, now, now);
+		/* counters follow the clock that never goes back; a token is
+		 * checked against the time of its own request */
+		bg_check_request(eng, &req, &v, now, (uint64_t)ev.ts);
 
 		if (ev.has_status) {
 			struct bg_report rep = { .status = ev.status, .src_len = ev.src_len,
@@ -447,11 +473,12 @@ int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out, const struct bg_
 			if (eka) eka->hits[i]++;
 			if (ekb) ekb->hits[i]++;
 		}
-		if (o->verbose && out)
-			fprintf(out, "event ts=%.3f src=%s fp=%s score=%u reason=%s fp_rate=%u fp_fails=%u fp_ips=%u "
-			        "key_a_fails=%u key_b_rate=%u\n",
-			        ev.ts, ev.src_len ? ev.src_txt : "-", v.fp[0] ? v.fp : "-", v.score, v.reason,
-			        v.fp_rate, v.fp_fails, v.fp_ips, v.key_a_fails, v.key_b_rate);
+		if (o->verbose && out) {
+			fprintf(out, "event ts=%.3f src=%s fp=", ev.ts, ev.src_len ? ev.src_txt : "-");
+			print_safe(out, v.fp[0] ? v.fp : "-");
+			fprintf(out, " score=%u reason=%s fp_rate=%u fp_fails=%u fp_ips=%u key_a_fails=%u key_b_rate=%u\n",
+			        v.score, v.reason, v.fp_rate, v.fp_fails, v.fp_ips, v.key_a_fails, v.key_b_rate);
+		}
 		continue;
 skip:
 		r->skipped++;
@@ -469,8 +496,8 @@ skip:
 		count_level(&kas, i, &l->n_key_a, &l->key_a_ok);
 		count_level(&kbs, i, &l->n_key_b, NULL);
 	}
-	if (out)
-		report(out, cfg, o, r, &fps, &srcs, &kas, &kbs);
+	if (out && report(out, cfg, o, r, &fps, &srcs, &kas, &kbs) != 0)
+		goto out; /* out of memory: an incomplete report is not a report */
 	ret = 0;
 out:
 	free(line);

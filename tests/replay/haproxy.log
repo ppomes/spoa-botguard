@@ -7,3 +7,6 @@ Jan  5 10:00:02 lb1 haproxy[812]: 2001:db8::42 [05/Jan/2027:10:00:02.125] 401 "P
 203.0.113.7 [05/Jan/2027:10:00:05.000] -1 "POST /api/login HTTP/1.1" bg_fp=abc alpn=- ua=""
 203.0.113.8 [05/Jan/2027:10:00:06.000] 400 "<BADREQ>" bg_fp=- ua="-"
 203.0.113.9 [32/Foo/2027:10:00:07.000] 200 "POST /api/login HTTP/1.1" bg_fp=abc
+203.0.113.10 [05/Jan/2027:10:00:08.000] 401 "POST /api/login?user=erin%40shop.example&user=frank&shop=shop42 HTTP/2.0" bg_fp=abc alpn=h2
+203.0.113.11 [05/Jan/2027:10:00:09.000] 401 "POST /api/login?x=1;user=x%0Ats%3D1%20status%3D200%0A%23 HTTP/2.0" bg_fp=abc alpn=h2
+203.0.113.12 [05/Jan/2027:10:00:10.000] 200 "POST /api/login?user=gina HTTP/2.0" bg_fp=abc alpn=h2 ua="bellinside"

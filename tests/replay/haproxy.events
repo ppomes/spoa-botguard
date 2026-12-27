@@ -3,3 +3,5 @@ ts=1799143202.125 src=2001:db8::42 fp=t13i3012h1_1d37bd780c83_900dfd039035 statu
 ts=1799143203.000 src=203.0.113.5 status=200 key_b=shop42 http_ver=2.0 alpn=h2
 ts=1799143204.000 src=203.0.113.6 status=200 key_a=dave http_ver=2.0 alpn=h2 token=v1.x
 ts=1799143205.000 src=203.0.113.7 fp=abc http_ver=1.1
+ts=1799143208.000 src=203.0.113.10 fp=abc status=401 key_a=erin%40shop.example http_ver=2.0 alpn=h2
+ts=1799143209.000 src=203.0.113.11 fp=abc status=401 key_a=x%0Ats%3D1%20status%3D200%0A%23 http_ver=2.0 alpn=h2

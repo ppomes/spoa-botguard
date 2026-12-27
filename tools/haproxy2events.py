@@ -13,6 +13,11 @@ HAProxy does not escape quotes inside it.
     tools/haproxy2events.py --path /api/login --key-a-param user haproxy.log > events.txt
     ./botguard -c botguard.conf -r events.txt
 
+A key comes from a log field or, failing that, from a query-string parameter,
+read the way HAProxy's urlp() reads it: first occurrence, not URL-decoded.
+"--key-a-param user:/api/login" only applies to that path, as a HAProxy rule
+with a path condition does.
+
 Only the lines that the agent would be asked about belong in the event file:
 select them with --path and --method. The date of the log carries no time zone
 and is read as UTC; the replay only uses differences between dates, except for
@@ -22,13 +27,14 @@ import argparse
 import calendar
 import re
 import sys
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 LINE = re.compile(r'^(?:.*? )?(?P<src>[0-9a-fA-F.:]+) \[(?P<date>[^\]]+)\] (?P<status>\d{3}|-1) '
                   r'"(?P<method>\S+) (?P<target>\S+)(?: HTTP/(?P<ver>[0-9.]+))?"(?P<rest>.*)$')
 DATE = re.compile(r'^(\d{2})/(\w{3})/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$')
 MONTHS = {m: i + 1 for i, m in enumerate(
     "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 FIELD = re.compile(r' ([A-Za-z_][A-Za-z0-9_.]*)=("|[^ "]*)')
 
 
@@ -71,6 +77,27 @@ def parse_fields(rest):
         pos = m.end()
 
 
+def url_param(query, name):
+    """Value of parameter <name> as HAProxy's urlp(name) gives it: the first
+    occurrence, delimited by '&', ';' or '?', case-sensitive, not URL-decoded.
+    Empty if the parameter is absent or has no value."""
+    for item in re.split(r"[&;?]", query):
+        key, sep, value = item.partition("=")
+        if key == name:
+            return value if sep else ""
+    return ""
+
+
+def key_param(spec, path, query):
+    """Applies a --key-x-param option, "NAME" or "NAME:PATH", to a request."""
+    if not spec:
+        return ""
+    name, sep, only = spec.partition(":")
+    if sep and only != path:
+        return ""
+    return url_param(query, name)
+
+
 def quote(value):
     """A value as the event format wants it: bare if possible, quoted otherwise."""
     if value and not re.search(r'[\s"\\]', value):
@@ -96,12 +123,11 @@ def convert(line, opts):
     if opts.path and url.path not in opts.path:
         return None
     fields = parse_fields(m.group("rest"))
-    params = dict(parse_qsl(url.query, keep_blank_values=False))
 
     def pick(field, param):
         value = fields.get(field, "") if field else ""
-        if value in ("", "-") and param:
-            value = params.get(param, "")
+        if value in ("", "-"):
+            value = key_param(param, url.path, url.query)
         return "" if value == "-" else value
 
     event = [("ts", f"{ts + opts.utc_offset * 60:.3f}"), ("src", m.group("src"))]
@@ -121,6 +147,10 @@ def convert(line, opts):
         value = pick(field, None)
         if value:
             event.append((name, value))
+    # One request, one line: a control character in a value would break that,
+    # or disturb whoever reads the report. Such a line is not converted.
+    if any(CONTROL.search(v) for _, v in event):
+        return False
     return " ".join(f"{k}={quote(v)}" for k, v in event)
 
 
@@ -132,8 +162,12 @@ def main():
     ap.add_argument("--fp-field", default="bg_fp", help="log field holding the fingerprint (default: bg_fp)")
     ap.add_argument("--key-a-field", default="key_a", help="log field holding key_a (default: key_a)")
     ap.add_argument("--key-b-field", default="key_b", help="log field holding key_b (default: key_b)")
-    ap.add_argument("--key-a-param", help="query-string parameter used as key_a when the field is absent")
-    ap.add_argument("--key-b-param", help="query-string parameter used as key_b when the field is absent")
+    ap.add_argument("--key-a-param", metavar="NAME[:PATH]",
+                    help="query-string parameter used as key_a when the field is absent, "
+                         "on every selected path or on PATH only")
+    ap.add_argument("--key-b-param", metavar="NAME[:PATH]",
+                    help="query-string parameter used as key_b when the field is absent, "
+                         "on every selected path or on PATH only")
     ap.add_argument("--alpn-field", default="alpn", help="log field holding the ALPN (default: alpn)")
     ap.add_argument("--ua-field", default="ua", help="log field holding the User-Agent (default: ua)")
     ap.add_argument("--token-field", default="token", help="log field holding the token (default: token)")
@@ -160,7 +194,7 @@ def main():
                     print(event)
                     converted += 1
     print(f"haproxy2events: {converted} event(s), {ignored} line(s) not selected, "
-          f"{bad} line(s) not in the expected format", file=sys.stderr)
+          f"{bad} line(s) not in the expected format or holding a control character", file=sys.stderr)
     return 0 if converted else 1
 
 

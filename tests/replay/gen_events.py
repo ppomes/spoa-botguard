@@ -6,7 +6,7 @@ output is kept in git as tests/replay/events.txt, so that `make test` needs no
 Python; run this script again only to change the scenario:
 
     tests/replay/gen_events.py > tests/replay/events.txt
-    ./botguard -c tests/replay/replay.conf -r tests/replay/events.txt > tests/replay/expected.txt
+    ./botguard -c tests/replay/replay.conf -r tests/replay/events.txt -n 5 > tests/replay/expected.txt
 """
 FP_TOOL = "t13i3012h1_1d37bd780c83_900dfd039035"
 FP_BROWSER = "t13d1516h2_8daaf6152771_02713d6af862"

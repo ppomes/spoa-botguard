@@ -137,7 +137,7 @@ if command -v python3 >/dev/null 2>&1; then
     head -4 "$TMP/replay"
     grep -q '^replay: 5 events, 0 line(s) skipped' "$TMP/replay" || fail "the replay did not read 5 events"
     grep -q 'seen: 2 fingerprint(s), 1 address(es)' "$TMP/replay" || fail "the replay did not see 2 fingerprints"
-    grep -q ' alpn=h2 ua=curl/' "$TMP/events" || fail "the events carry no ALPN or User-Agent"
+    grep -Eq ' alpn=(h2|http/1\.1) ua=curl/' "$TMP/events" || fail "the events carry no ALPN or User-Agent"
 else
     echo "python3 not found: replay of the log not checked"
 fi

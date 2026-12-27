@@ -1013,6 +1013,46 @@ static void test_replay(void)
 	CHECK(r.lv[0].by_reason[0] == r.lv[0].hits);      /* fp_spread */
 	CHECK(r.lv[0].n_src == r.lv[0].hits && r.lv[0].n_key_a == r.lv[0].hits);
 
+	/* --- a token is checked against the time of its own event ---
+	 * the token expires at ts=5010; the event that carries it is dated 5005
+	 * but is read after an event dated 5020. Without a valid token the
+	 * request gets w_no_token points; with it, none. */
+	{
+		struct bg_config tc = cfg;
+		char tok[BG_MAX_TOKEN];
+
+		bg_config_set(&tc, "token_secret", "replay-test");
+		tc.w_no_token = 60;
+		CHECK(bg_token_mint(&tc, "fp1", 5010, "00ff", tok, sizeof(tok)) > 0);
+		snprintf(buf, sizeof(buf), "ts=5020 fp=fp1\nts=5005 fp=fp1 token=%s\nts=5021 fp=fp1 token=%s\n", tok, tok);
+		CHECK(replay_text(&tc, buf, 60, 0, &r) == 0);
+		CHECK(r.events == 3 && r.out_of_order == 1);
+		/* no token, valid at its own time, expired at its own time */
+		CHECK(r.lv[0].hits == 2);
+	}
+
+	/* --- values that come from clients are made safe to display --- */
+	{
+		struct bg_replay_opts o = { .thresholds = { 1 }, .nthresholds = 1, .top = 3, .verbose = true };
+		char *rep = NULL;
+		size_t replen = 0;
+		FILE *in, *out = open_memstream(&rep, &replen);
+
+		n = 0;
+		for (unsigned i = 0; i < 25; i++)
+			n += (size_t)snprintf(buf + n, sizeof(buf) - n,
+			                      "ts=%u src=192.0.2.7 fp=\"f\x1b[2Jp\" status=401 key_a=\"al\x1b[31mice\x7f\"\n", 6000 + i);
+		in = fmemopen(buf, n, "r");
+		CHECK(in && out && bg_replay(&cfg, in, out, &o, &r) == 0);
+		fclose(in);
+		fclose(out);
+		CHECK(rep && r.lv[0].hits > 0);
+		CHECK(rep && strchr(rep, '\x1b') == NULL && strchr(rep, '\x7f') == NULL);
+		CHECK(rep && strstr(rep, "al\\x1b[31mice\\x7f") != NULL);
+		CHECK(rep && strstr(rep, "fp=f\\x1b[2Jp ") != NULL);   /* the per-event line too */
+		free(rep);
+	}
+
 	/* --- many distinct keys: the maps grow --- */
 	n = 0;
 	for (unsigned i = 0; i < 1500; i++)

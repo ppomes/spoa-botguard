@@ -375,7 +375,7 @@ static int replay(const struct bg_config *cfg, const char *path, struct bg_repla
 	}
 	if (res.skipped > 5)
 		fprintf(stderr, "replay: %llu lines skipped in all\n", (unsigned long long)res.skipped);
-	if (fflush(stdout) != 0) {
+	if (fflush(stdout) != 0 || ferror(stdout)) {
 		fprintf(stderr, "cannot write the report: %s\n", strerror(errno));
 		return 1;
 	}
