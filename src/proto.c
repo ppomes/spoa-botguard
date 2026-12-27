@@ -81,33 +81,38 @@ static void w_header(struct wbuf *w, unsigned char type, uint64_t stream_id, uin
 	w_varint(w, frame_id);
 }
 
-/* SET-VAR action, transaction scope: with "option var-prefix bg", variable
- * <name> is visible in HAProxy as txn.bg.<name>. */
-static void w_setvar(struct wbuf *w, const char *name)
+/* SET-VAR action: with "option var-prefix bg", variable <name> is visible in
+ * HAProxy as txn.bg.<name>, or sess.bg.<name> for the session scope. */
+static void w_setvar(struct wbuf *w, unsigned scope, const char *name)
 {
 	w_byte(w, SPOE_ACT_T_SET_VAR);
 	w_byte(w, 3); /* number of arguments: scope, name, value */
-	w_byte(w, SPOE_SCOPE_TXN);
+	w_byte(w, (unsigned char)scope);
 	w_buf(w, name, strlen(name));
 }
 
-static void w_setvar_str(struct wbuf *w, const char *name, const char *val)
+static void w_setvar_scoped_str(struct wbuf *w, unsigned scope, const char *name, const char *val)
 {
-	w_setvar(w, name);
+	w_setvar(w, scope, name);
 	w_byte(w, SPOE_DATA_T_STR);
 	w_buf(w, val, strlen(val));
 }
 
+static void w_setvar_str(struct wbuf *w, const char *name, const char *val)
+{
+	w_setvar_scoped_str(w, SPOE_SCOPE_TXN, name, val);
+}
+
 static void w_setvar_u32(struct wbuf *w, const char *name, uint32_t val)
 {
-	w_setvar(w, name);
+	w_setvar(w, SPOE_SCOPE_TXN, name);
 	w_byte(w, SPOE_DATA_T_UINT32);
 	w_varint(w, val);
 }
 
 static void w_setvar_bool(struct wbuf *w, const char *name, bool val)
 {
-	w_setvar(w, name);
+	w_setvar(w, SPOE_SCOPE_TXN, name);
 	w_byte(w, SPOE_DATA_T_BOOL | (val ? SPOE_DATA_FL_TRUE : SPOE_DATA_FL_FALSE));
 }
 
@@ -371,13 +376,14 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 		unsigned nargs;
 		struct bg_request req;
 		struct bg_report rep;
-		int kind; /* 0 unknown, 1 check-request, 2 report-response */
+		int kind; /* 0 unknown, 1 check-request, 2 report-response, 3 fingerprint */
 
 		if (spoe_decode_buffer(&p, end, &mname, &mlen) == -1 || mlen == 0 || p >= end)
 			goto invalid;
 		nargs = (unsigned char)*p++;
 		kind = name_is(mname, mlen, "check-request") ? 1 :
-		       name_is(mname, mlen, "report-response") ? 2 : 0;
+		       name_is(mname, mlen, "report-response") ? 2 :
+		       name_is(mname, mlen, "fingerprint") ? 3 : 0;
 		memset(&req, 0, sizeof(req));
 		memset(&rep, 0, sizeof(rep));
 
@@ -392,7 +398,7 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			memset(&d, 0, sizeof(d));
 			if (spoe_decode_data(&p, end, &d, &type) == -1)
 				goto invalid;
-			if (kind == 1)
+			if (kind == 1 || kind == 3)
 				fill_request(&req, aname, alen, type, &d);
 			else if (kind == 2)
 				fill_report(&rep, aname, alen, type, &d);
@@ -425,6 +431,21 @@ static int handle_notify(struct bg_engine *eng, const struct bg_conn_state *st,
 			}
 		} else if (kind == 2) {
 			bg_report_response(eng, &rep, mono_now);
+		} else if (kind == 3) {
+			/* Stage 0: the fingerprints and nothing else. They are a
+			 * property of the TLS connection, hence the session scope:
+			 * HAProxy asks once per connection, not once per request.
+			 * Nothing is set when there is no fingerprint, so that
+			 * "-m found" in HAProxy means "has a fingerprint". */
+			char fp[BG_FP_MAX + 1], ja3[BG_FP_HEX_LEN + 1];
+
+			bg_fingerprint(eng, &req, fp, ja3);
+			if (fp[0])
+				w_setvar_scoped_str(&w, SPOE_SCOPE_SESS, "fp", fp);
+			if (ja3[0])
+				w_setvar_scoped_str(&w, SPOE_SCOPE_SESS, "ja3", ja3);
+			if (bg_debug)
+				fprintf(stderr, "fingerprint fp=%s ja3=%s\n", fp[0] ? fp : "-", ja3[0] ? ja3 : "-");
 		}
 	}
 	if (w_finish(&w, out, outlen) != 0)

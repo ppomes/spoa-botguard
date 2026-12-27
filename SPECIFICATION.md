@@ -166,14 +166,16 @@ without an observation period would block those users.
 
 | Stage | Content | Blocks anything? |
 |---|---|---|
-| 0 | No agent: TLS fingerprint in the HAProxy logs, per-fingerprint counters in a `stick-table` | no |
+| 0 | Agent asked for the fingerprint only: stable TLS fingerprint in the HAProxy logs, per-fingerprint counters in a `stick-table` | no |
 | 1 | Agent: fingerprint computation, counters per fingerprint and per key, score logged | no |
 | 2 | Token verification, measuring who does not have one | no |
 | 3 | Blocking thresholds path by path, after measurement | yes, gradual |
 | 4 | Token issuance with proof of work | yes |
 
-Stage 0 is done purely in configuration and tells, within a few days of logs, which
-signals are worth coding.
+Stage 0 tells, within a few days of logs, which signals are worth coding. It was first
+meant to be done purely in configuration; HAProxy 2.8 can only log a fingerprint that
+depends on the order of the extensions (see 11.7), so the agent computes the stable one
+and does nothing else: no counter, no score.
 
 ## 10. Open questions
 

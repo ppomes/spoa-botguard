@@ -5,10 +5,11 @@ using signals other than the IP address (TLS fingerprint, application keys,
 client consistency). It blocks nothing: it returns variables, HAProxy logs and
 decides.
 
-Scope: stage 1 of the requirements specification (`SPECIFICATION.md`):
-fingerprint, counters, score, plus the
-**verification** of the token from stage 2. This is a measurement prototype, not
-a production-ready component.
+Scope: stages 0 and 1 of the requirements specification (`SPECIFICATION.md`):
+the fingerprint alone as a log field (stage 0, see "Stage 0: observe first"),
+then fingerprint, counters and score (stage 1), plus the **verification** of
+the token from stage 2. This is a measurement prototype, not a
+production-ready component.
 
 ## Building and testing
 
@@ -78,6 +79,34 @@ client --PROXY v1 + TLS--> HAProxy 2.8 --SPOP/TCP--> botguard
   `reason`, `token_ok`, `fp_rate`, `fp_ips`, `key_a_rate`, `key_b_rate`, and
   three additions that are useful in the log: `fp_fails`, `key_a_fails`,
   `src_ok`.
+
+### Stage 0: observe first
+
+Before any score, the question is whether attacks group by fingerprint at all.
+`examples/stage0/` answers it with logs only:
+
+- `fingerprint` message: the TLS fields of `check-request` and nothing else. The
+  agent returns `fp` and `ja3` and touches no counter and no score. The two
+  variables are set at **session** scope (`sess.bg.fp`, `sess.bg.ja3`), because
+  they describe the TLS connection: HAProxy asks on the first request of each
+  connection only, and again only if the agent did not answer. Nothing is set
+  when no fingerprint can be computed.
+- `examples/stage0/haproxy.cfg` logs both fingerprints on every request and
+  keeps two counters per fingerprint in a `stick-table` (request rate, rate of
+  401/403 responses). It blocks nothing, and requests go through without a
+  fingerprint when the agent does not answer.
+- What the logs cannot give live, they give offline: the number of distinct
+  addresses per fingerprint is a `sort | uniq` away, since each line carries
+  the address and the fingerprint.
+
+```sh
+examples/stage0/check.sh   # runs the example in two containers and checks its log
+```
+
+The script sends 5 requests over 3 connections and checks the fingerprints
+logged, the per-fingerprint counters, that the agent was called 3 times and
+not 5, and that a request is still served while the agent is frozen. It is not
+part of `make test` (it needs docker).
 
 ### Two fingerprints: JA3 and "ja4ns" (an approximation of JA4)
 
@@ -334,7 +363,7 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (409 checks, 300,000 mutated frames, and a burst of 200
+- `make test` (434 checks, 300,000 mutated frames, and a burst of 200
   pipelined frames, then a SIGTERM under a flood of frames, on both
   binaries): no report, on the host
   (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
@@ -351,7 +380,7 @@ JA3, JA4 approximation, counters per fingerprint / key_a / key_b /
 fingerprint-address pair, distinct addresses per fingerprint, failures and
 successes through `report-response`, configurable score, HMAC token
 verification, configuration reload, internal counters, reproducible bench with
-real browsers.
+real browsers, fingerprint-only message and HAProxy configuration for stage 0.
 
 Not done (see `SPECIFICATION.md`):
 
