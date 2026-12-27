@@ -1,0 +1,8 @@
+ts=1799143200.250 src=198.51.100.10 fp=t13d1516h2_8daaf6152771_02713d6af862 status=200 key_a=alice http_ver=2.0 alpn=h2 ua="Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36"
+ts=1799143202.125 src=2001:db8::42 fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=bob http_ver=1.1 alpn=http/1.1 ua="tool \"quoted\" back\\slash"
+ts=1799143203.000 src=203.0.113.5 status=200 key_b=shop42 http_ver=2.0 alpn=h2
+ts=1799143204.000 src=203.0.113.6 status=200 key_a=dave http_ver=2.0 alpn=h2 token=v1.x
+ts=1799143205.000 src=203.0.113.7 fp=abc http_ver=1.1
+ts=1799143208.000 src=203.0.113.10 fp=abc status=401 key_a=erin%40shop.example http_ver=2.0 alpn=h2
+ts=1799143209.000 src=203.0.113.11 fp=abc status=401 key_a=x%0Ats%3D1%20status%3D200%0A%23 http_ver=2.0 alpn=h2
+ts=1799143211.000 src=203.0.113.13 fp=abc status=401 key_a=henry http_ver=2.0 alpn=h2

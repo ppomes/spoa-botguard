@@ -893,6 +893,176 @@ static void test_fingerprint_msg(void)
 	bg_engine_free(e);
 }
 
+/* Replays <text> and returns the result; the report itself is not checked
+ * here (see tests/replay/expected.txt). */
+static int replay_text(const struct bg_config *cfg, const char *text, unsigned t0, unsigned t1,
+                       struct bg_replay_result *r)
+{
+	struct bg_replay_opts o = { .thresholds = { t0, t1 }, .nthresholds = t1 ? 2 : 1, .top = 3 };
+	FILE *in = fmemopen((void *)text, strlen(text), "r");
+	int ret;
+
+	if (!in)
+		return -2;
+	ret = bg_replay(cfg, in, NULL, &o, r);
+	fclose(in);
+	return ret;
+}
+
+static void test_replay(void)
+{
+	struct bg_config cfg;
+	struct bg_replay_result r;
+	static char buf[128 * 1024];
+	size_t n;
+
+	bg_config_defaults(&cfg);
+	cfg.window_secs = 300;
+
+	/* --- parsing: comments, quotes, unknown fields, lines that are not events --- */
+	CHECK(replay_text(&cfg,
+	      "# a comment\n"
+	      "\n"
+	      "   \t\n"
+	      "ts=100 src=192.0.2.1 fp=abc status=200 key_a=alice ua=\"a \\\"quoted\\\" \\\\ agent\" extra=1\n"
+	      "status=401 ts=101.5 key_a=\"alice\" fp=abc src=2001:db8::1\r\n"
+	      "ts=102\n"
+	      "src=192.0.2.1 status=200\n"            /* no ts */
+	      "ts=abc src=192.0.2.1\n"                /* bad ts */
+	      "ts=103 src=999.1.1.1\n"                /* bad address */
+	      "ts=104 status=20x\n"                   /* bad status */
+	      "ts=105 ua=\"never closed\n"            /* bad quote */
+	      "ts=106 ua=\"closed\"glued\n"           /* text after a quote */
+	      "ts=107 fp=0123456789012345678901234567890123456789x\n" /* fp too long */
+	      "ts=-1\n"
+	      "ts=nan\n"
+	      "garbage\n"
+	      "ts=108 status= src= fp=\n",            /* empty values: absent */
+	      50, 0, &r) == 0);
+	CHECK(r.events == 4 && r.skipped == 10 && r.out_of_order == 0);
+	CHECK(r.successes == 1 && r.failures == 1);
+	CHECK(r.first_ts == 100 && r.last_ts == 108);
+	CHECK(r.nlevels == 1 && r.lv[0].threshold == 50 && r.lv[0].hits == 0);
+
+	/* nothing usable, an empty file: no event, no error */
+	CHECK(replay_text(&cfg, "", 50, 0, &r) == 0 && r.events == 0 && r.skipped == 0);
+	/* invalid options */
+	{
+		struct bg_replay_opts o = { .nthresholds = 0 };
+		FILE *in = fmemopen((void *)"ts=1\n", 5, "r");
+
+		CHECK(bg_replay(&cfg, in, NULL, &o, &r) == -1);
+		o.nthresholds = BG_REPLAY_MAX_THRESHOLDS + 1;
+		CHECK(bg_replay(&cfg, in, NULL, &o, &r) == -1);
+		fclose(in);
+	}
+
+	/* --- key_a failures: the same sequence as bg_check_request() by hand ---
+	 * 25 refused attempts on one account, one per second: the signal starts
+	 * at key_a_fail_min failures already counted and is full at key_a_fail_full. */
+	n = 0;
+	for (unsigned i = 0; i < 25; i++)
+		n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=%u src=192.0.2.7 fp=fp1 status=401 key_a=alice\n", 1000 + i);
+	CHECK(replay_text(&cfg, buf, 1, cfg.w_key_a_fail, &r) == 0);
+	CHECK(r.events == 25 && r.failures == 25);
+	CHECK(r.lv[0].hits == 25 - cfg.key_a_fail_min);   /* any point at all */
+	CHECK(r.lv[1].hits == 25 - cfg.key_a_fail_full);  /* all the points */
+	CHECK(r.lv[0].first_ts == 1000 + cfg.key_a_fail_min);
+	CHECK(r.lv[0].n_src == 1 && r.lv[0].n_key_a == 1 && r.lv[0].n_fp == 1 && r.lv[0].n_key_b == 0);
+	CHECK(r.lv[0].by_reason[3] == r.lv[0].hits);      /* key_a_fail */
+	CHECK(r.lv[0].hits_ok == 0 && r.lv[0].src_ok == 0 && r.lv[0].key_a_ok == 0);
+
+	/* --- the clock is the clock of the events ---
+	 * the same 25 attempts, one every 10 minutes: each one falls out of the
+	 * 5-minute window before the next, nothing ever accumulates. */
+	n = 0;
+	for (unsigned i = 0; i < 25; i++)
+		n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=%u src=192.0.2.7 fp=fp1 status=401 key_a=alice\n", 1000 + 600 * i);
+	CHECK(replay_text(&cfg, buf, 1, 0, &r) == 0);
+	CHECK(r.events == 25 && r.lv[0].hits == 0);
+	CHECK(r.last_ts - r.first_ts == 24 * 600);
+
+	/* --- an event older than the previous one does not move the clock back --- */
+	CHECK(replay_text(&cfg, "ts=500 status=200\nts=499.2 status=200\nts=501 status=200\n", 50, 0, &r) == 0);
+	CHECK(r.events == 3 && r.out_of_order == 1 && r.first_ts == 500 && r.last_ts == 501);
+
+	/* --- false positive candidates ---
+	 * a failing account is caught, then succeeds: the success is a caught
+	 * request that succeeded, and its address and key are candidates. */
+	n = 0;
+	for (unsigned i = 0; i < 25; i++)
+		n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=%u src=192.0.2.7 fp=fp1 status=401 key_a=alice\n", 2000 + i);
+	n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=2025 src=192.0.2.7 fp=fp1 status=200 key_a=alice\n");
+	/* an unrelated client that succeeds and is never caught */
+	n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=2026 src=192.0.2.8 fp=fp2 status=200 key_a=bob\n");
+	CHECK(replay_text(&cfg, buf, 1, 0, &r) == 0);
+	CHECK(r.events == 27 && r.successes == 2);
+	CHECK(r.lv[0].hits == 25 - cfg.key_a_fail_min + 1 && r.lv[0].hits_ok == 1);
+	CHECK(r.lv[0].n_src == 1 && r.lv[0].src_ok == 1);
+	CHECK(r.lv[0].n_key_a == 1 && r.lv[0].key_a_ok == 1);
+
+	/* --- spread: one fingerprint, many addresses, all refused; the logged
+	 * fingerprint is used as it is, no TLS field is needed --- */
+	n = 0;
+	for (unsigned i = 0; i < 60; i++)
+		n += (size_t)snprintf(buf + n, sizeof(buf) - n,
+		                      "ts=%u src=203.0.113.%u fp=t13i3012h1_1d37bd780c83_900dfd039035 status=401 key_a=v%u\n",
+		                      3000 + i, 1 + i, i);
+	CHECK(replay_text(&cfg, buf, cfg.w_fp_spread, 0, &r) == 0);
+	CHECK(r.lv[0].hits > 0 && r.lv[0].hits < 60 && r.lv[0].n_fp == 1);
+	CHECK(r.lv[0].by_reason[0] == r.lv[0].hits);      /* fp_spread */
+	CHECK(r.lv[0].n_src == r.lv[0].hits && r.lv[0].n_key_a == r.lv[0].hits);
+
+	/* --- a token is checked against the time of its own event ---
+	 * the token expires at ts=5010; the event that carries it is dated 5005
+	 * but is read after an event dated 5020. Without a valid token the
+	 * request gets w_no_token points; with it, none. */
+	{
+		struct bg_config tc = cfg;
+		char tok[BG_MAX_TOKEN];
+
+		bg_config_set(&tc, "token_secret", "replay-test");
+		tc.w_no_token = 60;
+		CHECK(bg_token_mint(&tc, "fp1", 5010, "00ff", tok, sizeof(tok)) > 0);
+		snprintf(buf, sizeof(buf), "ts=5020 fp=fp1\nts=5005 fp=fp1 token=%s\nts=5021 fp=fp1 token=%s\n", tok, tok);
+		CHECK(replay_text(&tc, buf, 60, 0, &r) == 0);
+		CHECK(r.events == 3 && r.out_of_order == 1);
+		/* no token, valid at its own time, expired at its own time */
+		CHECK(r.lv[0].hits == 2);
+	}
+
+	/* --- values that come from clients are made safe to display --- */
+	{
+		struct bg_replay_opts o = { .thresholds = { 1 }, .nthresholds = 1, .top = 3, .verbose = true };
+		char *rep = NULL;
+		size_t replen = 0;
+		FILE *in, *out = open_memstream(&rep, &replen);
+
+		n = 0;
+		for (unsigned i = 0; i < 25; i++)
+			n += (size_t)snprintf(buf + n, sizeof(buf) - n,
+			                      "ts=%u src=192.0.2.7 fp=\"f\x1b[2Jp\" status=401 key_a=\"al\x1b[31mice\x7f\"\n", 6000 + i);
+		in = fmemopen(buf, n, "r");
+		CHECK(in && out && bg_replay(&cfg, in, out, &o, &r) == 0);
+		fclose(in);
+		fclose(out);
+		CHECK(rep && r.lv[0].hits > 0);
+		CHECK(rep && strchr(rep, '\x1b') == NULL && strchr(rep, '\x7f') == NULL);
+		CHECK(rep && strstr(rep, "al\\x1b[31mice\\x7f") != NULL);
+		CHECK(rep && strstr(rep, "fp=f\\x1b[2Jp ") != NULL);   /* the per-event line too */
+		free(rep);
+	}
+
+	/* --- many distinct keys: the maps grow --- */
+	n = 0;
+	for (unsigned i = 0; i < 1500; i++)
+		n += (size_t)snprintf(buf + n, sizeof(buf) - n, "ts=%u src=198.51.%u.%u key_a=k%u key_b=k%u\n",
+		                      4000 + i, i / 250, 1 + i % 250, i, i % 7);
+	CHECK(n < sizeof(buf));
+	CHECK(replay_text(&cfg, buf, 1, 0, &r) == 0 && r.events == 1500);
+	CHECK(r.lv[0].n_key_b == 7 && r.lv[0].by_reason[4] == r.lv[0].hits && r.lv[0].hits > 0);
+}
+
 int main(void)
 {
 #define RUN(t) do { printf("%s\n", #t); t(); } while (0)
@@ -911,6 +1081,7 @@ int main(void)
 	RUN(test_varint);
 	RUN(test_proto);
 	RUN(test_fingerprint_msg);
+	RUN(test_replay);
 	printf("%d checks, %d failure(s)\n", checks, failures);
 	return failures ? 1 : 0;
 }

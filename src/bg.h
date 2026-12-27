@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* ------------------------------------------------------------------ */
 /* Fixed limits. Any longer input is truncated or rejected; no        */
@@ -142,6 +143,9 @@ struct bg_request {
 	struct bg_str sigalgs, versions;
 	struct bg_str alpn, http_ver, ua, hdr_names, method, path;
 	struct bg_str key_a, key_b, token;
+	/* Replay only (never set from a frame): the counting fingerprint as it
+	 * was logged, used instead of computing one from the TLS fields. */
+	struct bg_str fp_given;
 };
 
 struct bg_verdict {
@@ -178,8 +182,9 @@ void bg_engine_free(struct bg_engine *eng);
 void bg_engine_set_config(struct bg_engine *eng, const struct bg_config *cfg);
 const struct bg_config *bg_engine_config(const struct bg_engine *eng);
 const struct bg_stats  *bg_engine_stats(const struct bg_engine *eng);
-/* For the tests only: replaces the random hash key drawn by bg_engine_new().
- * To be called before the first request, since stored hashes depend on it. */
+/* For the tests and the replay only: replaces the random hash key drawn by
+ * bg_engine_new(). To be called before the first request, since stored hashes
+ * depend on it. */
 void bg_engine_set_hash_key(struct bg_engine *eng, const uint8_t key[16]);
 
 /* mono_now: seconds of a monotonic clock; wall_now: Unix seconds. */
@@ -193,6 +198,43 @@ void bg_fingerprint(struct bg_engine *eng, const struct bg_request *req,
 
 /* Keyed hash (SipHash-2-4) used by the tables. */
 uint64_t bg_siphash(const uint8_t key[16], const void *data, size_t len);
+
+/* ------------------------------------------------------------------ */
+/* Replay of recorded requests (see replay.c for the event format)    */
+/* ------------------------------------------------------------------ */
+#define BG_REPLAY_MAX_THRESHOLDS 4
+#define BG_REPLAY_REASONS        6   /* the five signals, then "-" (no signal) */
+
+struct bg_replay_opts {
+	unsigned thresholds[BG_REPLAY_MAX_THRESHOLDS]; /* score thresholds to report on */
+	unsigned nthresholds;
+	unsigned top;                /* entries listed per category */
+	bool     verbose;            /* one line per event, before the report */
+};
+
+struct bg_replay_level {
+	unsigned threshold;
+	uint64_t hits;               /* requests scored at or above the threshold */
+	uint64_t hits_ok;            /* ... whose own response was a success */
+	double   first_ts;
+	uint64_t by_reason[BG_REPLAY_REASONS];
+	uint64_t n_fp, n_src, n_key_a, n_key_b; /* distinct values among the hits */
+	uint64_t src_ok, key_a_ok;   /* ... that also have a success somewhere in the file */
+};
+
+struct bg_replay_result {
+	uint64_t events, skipped, out_of_order;
+	uint64_t failures, successes;
+	double   first_ts, last_ts;
+	unsigned nlevels;
+	struct bg_replay_level lv[BG_REPLAY_MAX_THRESHOLDS];
+};
+
+/* Replays the events read from <in> with configuration <cfg> and writes the
+ * report to <out> (NULL: no report). Returns 0, or -1 on a read error, an
+ * invalid option or a lack of memory. Skipped lines are counted in <res>. */
+int bg_replay(const struct bg_config *cfg, FILE *in, FILE *out,
+              const struct bg_replay_opts *opts, struct bg_replay_result *res);
 
 /* ------------------------------------------------------------------ */
 /* SPOP protocol: handling of one complete frame                      */

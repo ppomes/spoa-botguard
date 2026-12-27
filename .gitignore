@@ -6,3 +6,4 @@
 /bench/certs/
 __pycache__/
 /tests/test_pipeline
+/tests/replay/*.out

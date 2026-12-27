@@ -8,7 +8,8 @@ decides.
 Scope: stages 0 and 1 of the requirements specification (`SPECIFICATION.md`):
 the fingerprint alone as a log field (stage 0, see "Stage 0: observe first"),
 then fingerprint, counters and score (stage 1), plus the **verification** of
-the token from stage 2. This is a measurement prototype, not a
+the token from stage 2, and the replay of recorded requests through the
+scoring engine (see "Replaying logs"). This is a measurement prototype, not a
 production-ready component.
 
 ## Building and testing
@@ -17,7 +18,8 @@ Dependencies: libc, libm, libcrypto (OpenSSL ≥ 3.0, `libssl-dev` headers), gcc
 
 ```sh
 make            # ./botguard binary (-Wall -Wextra -Werror, PIE, RELRO, stack protector)
-make test       # unit tests, deterministic fuzz of the decoder, pipelining test, under ASan/UBSan
+make test       # unit tests, deterministic fuzz of the decoder, pipelining test, replay, under ASan/UBSan
+make test-tools # the log converter (needs python3)
 ./botguard -l 127.0.0.1 -p 12345 -c bench/botguard.conf
 ```
 
@@ -107,6 +109,61 @@ The script sends 5 requests over 3 connections and checks the fingerprints
 logged, the per-fingerprint counters, that the agent was called 3 times and
 not 5, and that a request is still served while the agent is frozen. It is not
 part of `make test` (it needs docker).
+
+### Replaying logs
+
+No threshold should block anything before it has been tried on recorded
+traffic. `botguard -r` reads requests from a file, one per line, and passes
+them through the same engine as the agent, with **their** clock instead of the
+clock of the machine: days of traffic replay in seconds, and the same file
+always gives the same report.
+
+```sh
+tools/haproxy2events.py --method POST --path /api/login --path /order \
+    --key-a-param user:/api/login --key-b-param shop:/order haproxy.log > events.txt
+./botguard -c botguard.conf -r events.txt            # report for scores >= 50 and >= 80
+./botguard -c botguard.conf -r events.txt -t 60 -d   # another threshold, one line per event
+```
+
+For each threshold the report gives the number of requests at or above it, the
+dominant signal, the fingerprints, addresses and keys involved, and what
+matters most before blocking anything: the **successful traffic that would have
+been caught**. That is the caught requests that themselves got a 2xx/3xx, and
+the caught addresses and `key_a` values that have a success anywhere in the
+file. These are candidates for a false positive, not proven ones: an attacker
+who ends up guessing a password is listed too.
+
+- Event format: `key=value` pairs, `ts` (Unix time) being the only required
+  one; `src`, `fp`, `status`, `key_a`, `key_b`, `ua`, `http_ver`, `alpn`,
+  `token` are used when present. The format is described at the top of
+  `src/replay.c`. The fingerprint is taken as logged: no TLS field is needed.
+- `tools/haproxy2events.py` converts HAProxy logs. It is a separate script
+  because the log format belongs to the site; it reads the format of
+  `examples/stage0/haproxy.cfg` and `bench/haproxy.cfg`, and takes the keys
+  from a log field or from a query-string parameter, read as HAProxy's `urlp`
+  reads it (first occurrence, not URL-decoded) and, with `NAME:PATH`, on one
+  path only. A line holding a control character is not converted.
+- Only the requests the agent would be asked about belong in the event file:
+  select them with `--path` and `--method`.
+- What a replay cannot reproduce: a signal whose input was not logged, and
+  the exact interleaving of concurrent requests, since each response is
+  reported right after its request. Without a `ua` field the inconsistency
+  signal never fires. An event without a `token` field is scored as a request
+  **without a valid token**: if clients did carry valid tokens that were not
+  logged, the replay adds `w_no_token` to their score and withholds the
+  exemption a token gives, so it overstates. The estimate of distinct addresses uses a fixed hash
+  key instead of the agent's random one, so a score near a threshold can differ
+  by a few points from the one the agent gave live.
+
+Checked against the bench, on two runs: of the 3,961 requests of a
+`bench/run.sh` log that went to the agent, 3,921 got a score live (the agent is
+stopped during one scenario). Converted and replayed, about 97 % of them get
+the same score (3,809 and 3,799). The others are explained by what the bench
+does and a replay does not (the agent is restarted between scenarios, which
+resets its counters) and by the hash key, which the live agent draws at random.
+Of the requests scored 50 or more live (578 and 579), all but at most one are
+also at 50 or more in the replay, and all those at 80 or more (551) are. The
+replay catches more (648 and 637), because its counters are never reset.
 
 ### Two fingerprints: JA3 and "ja4ns" (an approximation of JA4)
 
@@ -363,8 +420,9 @@ minted with `botguard -c conf -m <fingerprint> <lifetime>`.
 
 ### ASan / UBSan
 
-- `make test` (434 checks, 300,000 mutated frames, and a burst of 200
-  pipelined frames, then a SIGTERM under a flood of frames, on both
+- `make test` (476 checks, 300,000 mutated frames, a burst of 200
+  pipelined frames, then a SIGTERM under a flood of frames, and the replay of
+  a fixed event file compared with its expected report, on both
   binaries): no report, on the host
   (gcc 15) and in the image (gcc 14). The image is based on Debian trixie
   because the ASan runtime of gcc 12 (bookworm) fails at start-up, at random,
@@ -380,7 +438,8 @@ JA3, JA4 approximation, counters per fingerprint / key_a / key_b /
 fingerprint-address pair, distinct addresses per fingerprint, failures and
 successes through `report-response`, configurable score, HMAC token
 verification, configuration reload, internal counters, reproducible bench with
-real browsers, fingerprint-only message and HAProxy configuration for stage 0.
+real browsers, fingerprint-only message and HAProxy configuration for stage 0,
+replay of recorded requests with a converter from HAProxy logs.
 
 Not done (see `SPECIFICATION.md`):
 

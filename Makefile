@@ -6,7 +6,7 @@ CFLAGS  ?= -O2 -g
 LIBS     = -lcrypto -lm
 SAN      = -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
-CORE     = src/config.c src/ja3.c src/ja4.c src/engine.c src/proto.c
+CORE     = src/config.c src/ja3.c src/ja4.c src/engine.c src/proto.c src/replay.c
 HDRS     = src/bg.h src/spop/spop_functions.h src/spop/spoe_types.h src/spop/mini-clist.h
 
 all: botguard
@@ -29,14 +29,27 @@ tests/test_pipeline: tests/test_pipeline.c tests/frames.h $(HDRS)
 
 # Unit tests + deterministic fuzz of the frame decoder, under ASan/UBSan, then
 # the event loop of both binaries against a burst of pipelined frames and a
-# SIGTERM sent under a flood.
+# SIGTERM sent under a flood, then the replay of a fixed event file.
 test: tests/test_unit tests/fuzz_frames tests/test_pipeline botguard botguard-asan
 	./tests/test_unit
 	./tests/fuzz_frames 300000
 	./tests/test_pipeline ./botguard-asan
 	./tests/test_pipeline ./botguard
+	./botguard-asan -c tests/replay/replay.conf -r tests/replay/events.txt -n 5 > tests/replay/report.out
+	diff -u tests/replay/expected.txt tests/replay/report.out
+	./botguard -c tests/replay/replay.conf -r tests/replay/events.txt -n 5 > tests/replay/report.out
+	diff -u tests/replay/expected.txt tests/replay/report.out
+
+# The log converter, then the replay of what it produced. Needs python3, which
+# "make test" does not.
+test-tools: botguard
+	python3 tools/haproxy2events.py --method POST --path /api/login --path /order \
+		--key-a-param user:/api/login --key-b-param shop:/order tests/replay/haproxy.log > tests/replay/events.out
+	diff -u tests/replay/haproxy.events tests/replay/events.out
+	./botguard -r tests/replay/haproxy.events > tests/replay/tools-report.out
+	grep -q '^replay: 8 events, 0 line(s) skipped, 0 out of order$$' tests/replay/tools-report.out
 
 clean:
-	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline
+	rm -f botguard botguard-asan tests/test_unit tests/fuzz_frames tests/test_pipeline tests/replay/*.out
 
-.PHONY: all test clean
+.PHONY: all test test-tools clean

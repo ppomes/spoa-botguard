@@ -301,11 +301,16 @@ static void usage(const char *prog)
 	fprintf(stderr,
 	        "Usage: %s [-l address] [-p port] [-c file.conf] [-d]\n"
 	        "       %s -c file.conf -m <fingerprint> <lifetime_s>   (mints a test token)\n"
+	        "       %s [-c file.conf] -r <events> [-t score]... [-n count] [-d]   (replays a log)\n"
 	        "  -l address   IPv4 listening address (default 127.0.0.1)\n"
 	        "  -p port      listening port (default 12345)\n"
 	        "  -c file      configuration file (default: built-in values)\n"
-	        "  -d           one log line per scored request\n",
-	        prog, prog);
+	        "  -d           one log line per scored request\n"
+	        "  -r events    replays recorded requests (\"-\": standard input) through the\n"
+	        "               engine, with their own clock, and reports what would be caught\n"
+	        "  -t score     score threshold to report on (default: 50 and 80; up to %d)\n"
+	        "  -n count     entries listed per category in the report (default 10)\n",
+	        prog, prog, prog, BG_REPLAY_MAX_THRESHOLDS);
 }
 
 static int mint(const struct bg_config *cfg, const char *fp, const char *ttl)
@@ -332,9 +337,56 @@ static int mint(const struct bg_config *cfg, const char *fp, const char *ttl)
 	return 0;
 }
 
+/* Parses a decimal option value in [lo, hi]; false if it is anything else. */
+static bool opt_uint(const char *s, long lo, long hi, unsigned *out)
+{
+	char *endp;
+	long v;
+
+	errno = 0;
+	v = strtol(s, &endp, 10);
+	if (errno || endp == s || *endp != '\0' || v < lo || v > hi)
+		return false;
+	*out = (unsigned)v;
+	return true;
+}
+
+static int replay(const struct bg_config *cfg, const char *path, struct bg_replay_opts *o)
+{
+	struct bg_replay_result res;
+	FILE *in = strcmp(path, "-") == 0 ? stdin : fopen(path, "r");
+	int ret;
+
+	if (!in) {
+		fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
+		return 2;
+	}
+	if (o->nthresholds == 0) {
+		o->thresholds[0] = 50;
+		o->thresholds[1] = 80;
+		o->nthresholds = 2;
+	}
+	ret = bg_replay(cfg, in, stdout, o, &res);
+	if (in != stdin)
+		fclose(in);
+	if (ret != 0) {
+		fprintf(stderr, "replay of %s failed (read error or out of memory)\n", path);
+		return 1;
+	}
+	if (res.skipped > 5)
+		fprintf(stderr, "replay: %llu lines skipped in all\n", (unsigned long long)res.skipped);
+	if (fflush(stdout) != 0 || ferror(stdout)) {
+		fprintf(stderr, "cannot write the report: %s\n", strerror(errno));
+		return 1;
+	}
+	/* a file with nothing usable in it is an error, not an empty report */
+	return res.events ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
-	const char *addr = "127.0.0.1", *conf = NULL, *mint_fp = NULL;
+	const char *addr = "127.0.0.1", *conf = NULL, *mint_fp = NULL, *replay_path = NULL;
+	struct bg_replay_opts ropts = { .top = 10 };
 	struct epoll_event evs[64], ev, evsig;
 	struct bg_config cfg;
 	struct bg_engine *eng;
@@ -343,7 +395,7 @@ int main(int argc, char **argv)
 	long lport;
 	int port = 12345, lfd, sigfd, opt;
 
-	while ((opt = getopt(argc, argv, "l:p:c:m:dh")) != -1) {
+	while ((opt = getopt(argc, argv, "l:p:c:m:r:t:n:dh")) != -1) {
 		switch (opt) {
 		case 'l': addr = optarg; break;
 		case 'p':
@@ -357,6 +409,21 @@ int main(int argc, char **argv)
 			break;
 		case 'c': conf = optarg; break;
 		case 'm': mint_fp = optarg; break;
+		case 'r': replay_path = optarg; break;
+		case 't':
+			if (ropts.nthresholds == BG_REPLAY_MAX_THRESHOLDS ||
+			    !opt_uint(optarg, 1, 100, &ropts.thresholds[ropts.nthresholds])) {
+				fprintf(stderr, "invalid or extra score threshold: %s\n", optarg);
+				return 2;
+			}
+			ropts.nthresholds++;
+			break;
+		case 'n':
+			if (!opt_uint(optarg, 1, 1000000, &ropts.top)) {
+				fprintf(stderr, "invalid count: %s\n", optarg);
+				return 2;
+			}
+			break;
 		case 'd': bg_debug = 1; break;
 		default:  usage(argv[0]); return opt == 'h' ? 0 : 2;
 		}
@@ -372,6 +439,10 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		return mint(&cfg, mint_fp, argv[optind]);
+	}
+	if (replay_path) {
+		ropts.verbose = bg_debug != 0;
+		return replay(&cfg, replay_path, &ropts);
 	}
 	if (port <= 0 || port > 65535) {
 		usage(argv[0]);

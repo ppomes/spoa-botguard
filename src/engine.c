@@ -378,7 +378,10 @@ void bg_check_request(struct bg_engine *eng, const struct bg_request *req,
 	v->reason = "-";
 	eng->stats.checks++;
 
-	fingerprints(eng, req, v->fp, v->ja3);
+	if (req->fp_given.len && req->fp_given.len <= BG_FP_MAX)
+		memcpy(v->fp, req->fp_given.p, req->fp_given.len); /* v is zeroed: NUL-terminated */
+	else
+		fingerprints(eng, req, v->fp, v->ja3);
 	if (v->fp[0] == '\0') {
 		eng->stats.fp_invalid++;
 	} else {
