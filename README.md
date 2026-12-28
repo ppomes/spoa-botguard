@@ -65,7 +65,9 @@ The tests are built with the address sanitizer. That of gcc 12 (Debian 12)
 does not stand the address randomization of recent kernels: on such a kernel
 (a Debian 12 container on a newer host, for instance) the tests, or any
 sanitized program, crash at random or hang. `setarch -R dpkg-buildpackage ...`
-builds there; a Debian 12 on its own kernel is not concerned.
+builds there; in a Docker container `setarch -R` is itself refused unless the
+container is started with `--security-opt seccomp=unconfined`. A Debian 12 on
+its own kernel is not concerned.
 
 The package does not touch the HAProxy configuration. `systemctl kill -s USR1
 spoa-botguard` writes the counters to the journal.
