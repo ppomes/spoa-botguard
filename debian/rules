@@ -9,6 +9,10 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 override_dh_auto_install:
 	dh_auto_install -- PREFIX=/usr
 
-# The service is installed enabled; it listens on the loopback only.
+# The service is installed enabled; it listens on the loopback only. Its user
+# is created first. dh_installsysusers is called here, and not through the
+# dh-sequence-installsysusers build dependency, which debhelper 13.6 (Ubuntu
+# 22.04) does not provide although it has the command.
 override_dh_installsystemd:
+	dh_installsysusers
 	dh_installsystemd --restart-after-upgrade

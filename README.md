@@ -36,8 +36,9 @@ shuts down cleanly.
 
 ### Debian package
 
-`debian/` builds a binary package (built and installed on Debian 13; it needs
-debhelper 13):
+`debian/` builds a binary package. It was built, tested and installed in
+containers of Debian 12 and 13 and of Ubuntu 22.04 and 24.04; it needs
+debhelper 13.3 or later:
 
 ```sh
 sudo apt install build-essential debhelper libssl-dev
@@ -59,6 +60,12 @@ What it installs:
   spoa-botguard` rereads it;
 - this guide, the specification and `examples/` under
   `/usr/share/doc/spoa-botguard/`.
+
+The tests are built with the address sanitizer. That of gcc 12 (Debian 12)
+does not stand the address randomization of recent kernels: on such a kernel
+(a Debian 12 container on a newer host, for instance) the tests, or any
+sanitized program, crash at random or hang. `setarch -R dpkg-buildpackage ...`
+builds there; a Debian 12 on its own kernel is not concerned.
 
 The package does not touch the HAProxy configuration. `systemctl kill -s USR1
 spoa-botguard` writes the counters to the journal.
