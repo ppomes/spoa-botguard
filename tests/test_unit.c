@@ -925,7 +925,10 @@ static int replay_text(const struct bg_config *cfg, const char *text, unsigned t
                        struct bg_replay_result *r)
 {
 	struct bg_replay_opts o = { .thresholds = { t0, t1 }, .nthresholds = t1 ? 2 : 1, .top = 3 };
-	FILE *in = fmemopen((void *)text, strlen(text), "r");
+	/* An empty input is an empty file: fmemopen() refuses a size of zero
+	 * under the address sanitizer of some compilers (gcc 11), and the replay
+	 * would then not be reached at all. */
+	FILE *in = *text ? fmemopen((void *)text, strlen(text), "r") : fopen("/dev/null", "r");
 	int ret;
 
 	if (!in)

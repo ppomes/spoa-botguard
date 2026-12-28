@@ -2,7 +2,7 @@ Source: spoa-botguard
 Section: net
 Priority: optional
 Maintainer: spoa-botguard maintainers <ppomes@users.noreply.github.com>
-Build-Depends: debhelper-compat (= 13), dh-sequence-installsysusers, libssl-dev
+Build-Depends: debhelper (>= 13.3), debhelper-compat (= 13), libssl-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://github.com/ppomes/spoa-botguard
